@@ -137,7 +137,7 @@ class IntroductionScreen extends StatelessWidget {
                             _ExampleItem(
                               isWarning: true,
                               label: "Example (Suspicious):",
-                              content: '"Urgent: Please review the overdue vendor invoice and reply with your banking details before end of day to avoid payment disruption."',
+                              content: '"Hi, please review the attached vendor invoice and confirm the billing details when you have a moment."',
                             ),
                             _ExampleItem(
                               isNegative: false,
