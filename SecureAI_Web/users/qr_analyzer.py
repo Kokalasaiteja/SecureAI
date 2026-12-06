@@ -44,7 +44,8 @@ def _load_bgr_from_bytes(raw_bytes: bytes, max_dimension: int = 2048) -> Optiona
             if max(w, h) > max_dimension:
                 scale = max_dimension / float(max(w, h))
                 new_size = (max(1, int(w * scale)), max(1, int(h * scale)))
-                pil_img = pil_img.resize(new_size, Image.Resampling.LANCZOS)
+                resampling = getattr(Image, "Resampling", Image)
+                pil_img = pil_img.resize(new_size, resampling.LANCZOS)
 
             rgb = np.array(pil_img)
             return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
@@ -188,19 +189,21 @@ def _generate_preprocessing_candidates(bgr: np.ndarray) -> List[Tuple[np.ndarray
         candidates.append((cv2.cvtColor(center_crop, cv2.COLOR_BGR2GRAY), True))
 
     # 3. Color channel isolation (turns colored Paytm/GPay QR bars crisp against light bg)
-    _, _, red_ch = cv2.split(padded)
-    blue_ch, _, _ = cv2.split(padded)
+    blue_ch, green_ch, red_ch = cv2.split(padded)
     candidates.append((red_ch, False))
+    candidates.append((green_ch, False))
     candidates.append((blue_ch, False))
 
     # 4. Inverted grayscale (dark-mode QR codes: light modules on dark bg)
-    candidates.append((cv2.bitwise_not(gray), True))
+    inv_gray = cv2.bitwise_not(gray)
+    candidates.append((inv_gray, True))
 
     # 5. CLAHE contrast enhancement + Otsu thresholding
     clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8)).apply(gray)
     candidates.append((clahe, True))
     _, otsu = cv2.threshold(clahe, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
     candidates.append((otsu, False))
+    candidates.append((cv2.bitwise_not(otsu), False))
 
     # 6. Adaptive thresholding & morphological closing (bridges rounded/dotted Paytm modules)
     blurred = cv2.GaussianBlur(gray, (5, 5), 0)

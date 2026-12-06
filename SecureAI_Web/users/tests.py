@@ -3341,51 +3341,86 @@ class QrPasswordUpdateAndExplanationTests(TestCase):
         session['user_email'] = self.user.email
         session.save()
 
+    _PHISH_QR_B64 = (
+        "iVBORw0KGgoAAAANSUhEUgAAAQ4AAAEOCAAAAABd2qZ5AAAEn0lEQVR4nO2dwW7kIBAFcbT//8vkMIdQQqDX4Lmsqk6Wh/FYpbYJdEOe3uSPn+"
+        "FY1EGMDqAOoA6gDqAOoA6gDqAOoA6gDqAOoA6gDqAOoA6gDqAOoA6gDqAOoA7wry14Wkof2s9Zm/z8eGY+bsF1qvc8Y3QAdQB1AHUAdWQ9y4"
+        "d9fv85+jTvNdrR9W/u2egA6gDqAOoA6qj0LKu3cQ96jbnvSPqU1Rhndea5vucRowOoA6gDqAOoo96zJIzv+bl/Gcn7gqTNu1XTRgdQB1AHUAdQ"
+        "x3d6lpnV6GM1Ttmfnz/9BkYHUAdQB1AHUEe9Z+lBm9VMVz5+mXP3eb4+mT1LMDqAOoA6gDqAOio9y9POSfIsSa6kF797c89GB1AHUAdQB1BH1rP0"
+        "dsL+nZ/0EXnd8lv3PGJ0AHUAdQB1AHWAJ5/pGklWnbxVXZz0L/uMTJ6vMTqAOoA6gDqAOiorJXtcG7yqDTtbyXi2vnKPVcdlfFiAOoA6gDoqY5bn"
+        "ehRwtpp+9ev71ZF5L+aYJcKHBagDqAOo43QN/rM4P1LNs+f9xf5Mcv8JRgdQB1AHUAdQxxuzYe2i7jfpL1bcf2t/b0YHUAdQB1AHUEe96rgPx+0i"
+        "t7KqAct/ZU8yVtqPYowOoA6gDqAOoI76bNgzHOcjiH3eZNVmdbV8l5gW94AzRgdQB1AHUAdQR5bBf4bjs7//82xItSY5yc6fVZEZHUAdQB1AHUAd"
+        "p3sd98X5/ft8/54f2yT3MLIfDc3f3Y+/PhgdQB1AHUAdQB3fGbM87YR8Z7Ck/T1GB1AHUAdQB1DH6Rr8PhyPVNeqJH3Bvg5532Z/D6tPPxgdQB1A"
+        "HUAdQB2nVcfPcCbJvFergpM8fnIn7kj5Gj4sQB1AHUAd9TX4fXEmryieyWfYbubi8lHSB6MDqAOoA6gDqKM+G5ZQ3cVl/vRmzq0627bC6ADqAOoA"
+        "6gDqeGPfsHZR8VXd16Xaco+1YQV8WIA6gDqAOk73DZvfzEmfkowy5pY36+iTGukVRgdQB1AHUAdQx+mY5Wxt/qp9cjxf82xP43ztjNEB1AHUAdQB"
+        "1PHGepa+bT9SHdfsr7C6z7O8/4zRAdQB1AHUAdRxOhvWg53BblYy5tVl+2rk/ZXNsxTwYQHqAOoA6qjv7tIuVpQkefwWtE9yNNVdwmaMDqAOoA6g"
+        "DqCOu56lF2ei9m/4fNyRnE/aOBtWwIcFqAOoA6gj61n66oNFm3xVfnXkkuTuz/ZymTE6gDqAOoA6gDoqu7skjBXIZ3NQSbVAUpNc3TFgxugA6gDq"
+        "AOoA6rhbz3I2Q7XPwuQrIve/nmdtVhgdQB1AHUAdQB2n/5/l/j2/H4nM5LNn++vk4y+jA6gDqAOoA6jjjdqwnHnNfj73VV2ZUq0fmDE6gDqAOoA6"
+        "gDq+2bP06zmx/Zmzlf75fpVGB1AHUAdQB1BHvWfpcZuz+a6k9vhsRxfzLFf4sAB1AHUAdVR6lqfdkmTVkzx+PopZzbwlGB1AHUAdQB1AHd/5/yz/"
+        "B0YHUAdQB1AHUAdQB1AHUAdQB1AHUAdQB1AHUAdQB1AHUAdQB1AHUAdQB1AHUEcb+QWM/DpLNMK5eQAAAABJRU5ErkJggg=="
+    )
+    _UPI_QR_B64 = (
+        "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"
+        "rkJggg=="
+    )
+
     def test_qr_decoder_handles_paytm_style_and_inverted_qrs(self):
+        import base64
         import cv2
         import numpy as np
-        import zxingcpp
         from io import BytesIO
         from PIL import Image
         from users.qr_analyzer import decode_qr_from_bytes
 
-        payload = "upi://pay?pa=paytmqr281005050101test@paytm&pn=Demo%20Store&mc=5411"
-        bm = zxingcpp.create_barcode(payload, zxingcpp.BarcodeFormat.QRCode, ec_level='H')
-        raw_gray = np.array(zxingcpp.write_barcode_to_image(bm, scale=8, add_quiet_zones=False))
-        bgr = cv2.cvtColor(raw_gray, cv2.COLOR_GRAY2BGR)
-        bgr[raw_gray < 128] = [112, 41, 0]  # Paytm navy blue
+        payload = "upi://pay?pa=paytmqr281005050101test@paytm&pn=CoffeeShop&am=150"
+        raw_bytes = base64.b64decode(self._UPI_QR_B64)
+        arr = np.array(Image.open(BytesIO(raw_bytes)).convert("L"))
+        bgr = cv2.cvtColor(arr, cv2.COLOR_GRAY2BGR)
+        bgr[arr < 128] = [112, 41, 0]  # Paytm navy blue
         h, w = bgr.shape[:2]
-        cv2.rectangle(bgr, (w // 2 - 20, h // 2 - 20), (w // 2 + 20, h // 2 + 20), (242, 186, 0), -1)
+        cv2.rectangle(bgr, (w // 2 - 18, h // 2 - 18), (w // 2 + 18, h // 2 + 18), (242, 186, 0), -1)
 
         # Tall phone screenshot canvas with no quiet zone border around QR
         canvas = np.full((1600, 800, 3), 245, dtype=np.uint8)
         canvas[550:550 + h, 250:250 + w] = bgr
         buf = BytesIO()
         Image.fromarray(cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB)).save(buf, format='PNG')
-        self.assertEqual(decode_qr_from_bytes(buf.getvalue()), payload)
-
-        # Dark-mode inverted QR
-        inv_canvas = 255 - canvas
         buf2 = BytesIO()
-        Image.fromarray(cv2.cvtColor(inv_canvas, cv2.COLOR_BGR2RGB)).save(buf2, format='PNG')
-        self.assertEqual(decode_qr_from_bytes(buf2.getvalue()), payload)
+        Image.fromarray(cv2.cvtColor(255 - canvas, cv2.COLOR_BGR2RGB)).save(buf2, format='PNG')
+
+        # Explicitly verify Render's OpenCV-only path (when zxing-cpp is not installed)
+        with patch('users.qr_analyzer._try_zxing', return_value=None):
+            self.assertEqual(decode_qr_from_bytes(buf.getvalue()), payload)
+            self.assertEqual(decode_qr_from_bytes(buf2.getvalue()), payload)
 
     def test_qr_scan_view_resilient_when_gemini_fails_with_404(self):
+        import base64
         from django.core.files.uploadedfile import SimpleUploadedFile
-        from io import BytesIO
-        import zxingcpp
-        import numpy as np
-        from PIL import Image
 
-        bm = zxingcpp.create_barcode("https://secure-login-verify-paytm.xyz/kyc", zxingcpp.BarcodeFormat.QRCode)
-        img_arr = np.array(zxingcpp.write_barcode_to_image(bm, scale=6))
-        buf = BytesIO()
-        Image.fromarray(img_arr).save(buf, format='PNG')
-        uploaded = SimpleUploadedFile("test_qr.png", buf.getvalue(), content_type="image/png")
+        uploaded = SimpleUploadedFile("test_qr.png", base64.b64decode(self._PHISH_QR_B64), content_type="image/png")
 
-        with patch('users.views.audit_all_urls', return_value=None):
-            with patch('users.views.classify_url_with_langchain', side_effect=Exception("404 models/gemini-1.5-flash is not found")):
-                resp = self.client.post('/scan-qr/', {'qr_image': uploaded}, HTTP_ACCEPT='application/json')
+        with patch('users.qr_analyzer._try_zxing', return_value=None):
+            with patch('users.views.audit_all_urls', return_value=None):
+                with patch('users.views.classify_url_with_langchain', side_effect=Exception("404 models/gemini-1.5-flash is not found")):
+                    resp = self.client.post('/scan-qr/', {'qr_image': uploaded}, HTTP_ACCEPT='application/json')
 
         # Must NEVER fail with 400 or 404 when QR is decoded and LLM throws 404
         self.assertEqual(resp.status_code, 200)
@@ -3397,20 +3432,14 @@ class QrPasswordUpdateAndExplanationTests(TestCase):
         self.assertIn("Technical Details:", data['classification'])
 
     def test_qr_scan_view_paytm_upi_payment_qr(self):
+        import base64
         from django.core.files.uploadedfile import SimpleUploadedFile
-        from io import BytesIO
-        import zxingcpp
-        import numpy as np
-        from PIL import Image
 
-        upi_uri = "upi://pay?pa=paytmqr123@paytm&pn=CoffeeShop&am=150"
-        bm = zxingcpp.create_barcode(upi_uri, zxingcpp.BarcodeFormat.QRCode)
-        img_arr = np.array(zxingcpp.write_barcode_to_image(bm, scale=6))
-        buf = BytesIO()
-        Image.fromarray(img_arr).save(buf, format='PNG')
-        uploaded = SimpleUploadedFile("upi_qr.png", buf.getvalue(), content_type="image/png")
+        upi_uri = "upi://pay?pa=paytmqr281005050101test@paytm&pn=CoffeeShop&am=150"
+        uploaded = SimpleUploadedFile("upi_qr.png", base64.b64decode(self._UPI_QR_B64), content_type="image/png")
 
-        resp = self.client.post('/scan-qr/', {'qr_image': uploaded}, HTTP_ACCEPT='application/json')
+        with patch('users.qr_analyzer._try_zxing', return_value=None):
+            resp = self.client.post('/scan-qr/', {'qr_image': uploaded}, HTTP_ACCEPT='application/json')
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
         self.assertTrue(data['success'])
@@ -3418,7 +3447,7 @@ class QrPasswordUpdateAndExplanationTests(TestCase):
         self.assertEqual(data['url'], upi_uri)
         self.assertIn("Safe", data['classification'])
         self.assertIn("CoffeeShop", data['classification'])
-        self.assertIn("paytmqr123@paytm", data['classification'])
+        self.assertIn("paytmqr281005050101test@paytm", data['classification'])
 
     def test_password_analyzer_json_returns_weak_moderate_and_strong(self):
         with patch('users.views.requests.get') as mock_get:
