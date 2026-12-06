@@ -36,13 +36,37 @@ jobs:
         working-directory: SecureAI_Mobile_app
         run: flutter pub get
 
+      - name: Resolve app release version metadata
+        id: app_meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_VER=$(grep -E '^version:' SecureAI_Mobile_app/pubspec.yaml | head -n1 | sed -E 's/^version:\s*([^+[:space:]]+).*/\1/' || echo "1.1.0")
+          if [ -z "$APP_VER" ]; then
+            APP_VER="1.1.0"
+          fi
+          echo "version_name=$APP_VER" >> "$GITHUB_OUTPUT"
+          echo "build_number=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
       - name: Build split release APKs
         working-directory: SecureAI_Mobile_app
-        run: flutter build apk --split-per-abi --release --android-skip-build-dependency-validation
+        run: >
+          flutter build apk --split-per-abi --release
+          --android-skip-build-dependency-validation
+          --build-name="${{ steps.app_meta.outputs.version_name }}"
+          --build-number="${{ steps.app_meta.outputs.build_number }}"
+          --dart-define="APP_VERSION=${{ steps.app_meta.outputs.version_name }}"
+          --dart-define="APP_BUILD_NUMBER=${{ steps.app_meta.outputs.build_number }}"
 
       - name: Build universal release APK
         working-directory: SecureAI_Mobile_app
-        run: flutter build apk --release --android-skip-build-dependency-validation
+        run: >
+          flutter build apk --release
+          --android-skip-build-dependency-validation
+          --build-name="${{ steps.app_meta.outputs.version_name }}"
+          --build-number="${{ steps.app_meta.outputs.build_number }}"
+          --dart-define="APP_VERSION=${{ steps.app_meta.outputs.version_name }}"
+          --dart-define="APP_BUILD_NUMBER=${{ steps.app_meta.outputs.build_number }}"
 
       - name: Verify APKs and architectures
         shell: bash
@@ -110,6 +134,9 @@ jobs:
 
       - name: Dynamically update APK sizes in documentation and modal
         shell: bash
+        env:
+          APK_VERSION_NAME: ${{ steps.app_meta.outputs.version_name }}
+          APK_BUILD_NUMBER: ${{ steps.app_meta.outputs.build_number }}
         run: |
           set -euo pipefail
           python scripts/update_apk_sizes.py
@@ -128,6 +155,7 @@ jobs:
             SecureAI_Web/media/app-arm64-v8a-release.apk \
             SecureAI_Web/media/app-armeabi-v7a-release.apk \
             SecureAI_Web/media/app-x86_64-release.apk \
+            SecureAI_Web/media/app_version.json \
             README.md \
             SecureAI_Web/templates/apk_download_modal.html
 

@@ -1,5 +1,29 @@
+import json
 import os
 import re
+
+
+def _read_pubspec_version(base_dir):
+    pubspec_path = os.path.join(base_dir, 'SecureAI_Mobile_app', 'pubspec.yaml')
+    version_name = '1.1.0'
+    build_number = 25
+    if os.path.exists(pubspec_path):
+        with open(pubspec_path, 'r', encoding='utf-8') as f:
+            for line in f:
+                m = re.match(r'^\s*version:\s*([0-9]+\.[0-9]+\.[0-9]+)(?:\+([0-9]+))?', line)
+                if m:
+                    version_name = m.group(1)
+                    if m.group(2):
+                        build_number = int(m.group(2))
+                    break
+    env_build = os.environ.get('APK_BUILD_NUMBER', '').strip()
+    if env_build.isdigit():
+        build_number = int(env_build)
+    env_ver = os.environ.get('APK_VERSION_NAME', '').strip()
+    if env_ver:
+        version_name = env_ver
+    return version_name, build_number
+
 
 def get_apk_sizes():
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -74,6 +98,29 @@ def update_files():
         with open(modal_path, 'w', encoding='utf-8') as f:
             f.write(modal_content)
         print("Updated apk_download_modal.html successfully.")
+
+    # 3. Update SecureAI_Web/media/app_version.json for mobile in-app update notifications
+    version_name, build_number = _read_pubspec_version(base_dir)
+    release_notes = os.environ.get(
+        'APK_RELEASE_NOTES',
+        'Improved QR detection (including Paytm/UPI), password analyzer accuracy, detailed threat explanations, and stability fixes.',
+    ).strip()
+    version_manifest_path = os.path.join(base_dir, 'SecureAI_Web', 'media', 'app_version.json')
+    manifest = {
+        'latest_version': version_name,
+        'latest_build_number': build_number,
+        'version_display': f'{version_name} (Build {build_number})',
+        'arm64_apk_url': 'https://secureai-7wgj.onrender.com/media/app-arm64-v8a-release.apk',
+        'universal_apk_url': 'https://secureai-7wgj.onrender.com/media/app-release.apk',
+        'armeabi_apk_url': 'https://secureai-7wgj.onrender.com/media/app-armeabi-v7a-release.apk',
+        'arm64_size': sizes.get('arm64') or '',
+        'universal_size': sizes.get('universal') or '',
+        'armeabi_size': sizes.get('arm32') or '',
+        'release_notes': release_notes,
+    }
+    with open(version_manifest_path, 'w', encoding='utf-8') as f:
+        json.dump(manifest, f, indent=2)
+    print(f"Updated app_version.json successfully: {manifest['version_display']}")
 
 if __name__ == '__main__':
     update_files()

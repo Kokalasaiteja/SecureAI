@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../config/app_version.dart';
 import 'session_cache.dart';
 
 class ServerWakeStatus {
@@ -784,7 +785,10 @@ class ApiService {
           uri,
           headers: _getHeaders(
             refererPath: '/password-analyzer/',
-            extraHeaders: {'Content-Type': 'application/x-www-form-urlencoded'},
+            extraHeaders: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              'Accept': 'application/json',
+            },
           ),
           body: bodyFields,
         );
@@ -811,6 +815,49 @@ class ApiService {
 
         if (response.statusCode == 200) {
           final body = response.body;
+          final bool localHasLength = password.length >= 8;
+          final bool localHasUpper = password.contains(RegExp(r'[A-Z]'));
+          final bool localHasLower = password.contains(RegExp(r'[a-z]'));
+          final bool localHasDigit = password.contains(RegExp(r'[0-9]'));
+          final bool localHasSpecial = password.contains(RegExp(r'[^a-zA-Z0-9]'));
+
+          // 1. Prioritize structured JSON response from Django backend
+          try {
+            final decoded = jsonDecode(body);
+            if (decoded is Map) {
+              final resMap = (decoded['result'] is Map)
+                  ? Map<String, dynamic>.from(decoded['result'] as Map)
+                  : Map<String, dynamic>.from(decoded);
+              if (resMap.containsKey('strength') || decoded['success'] == true) {
+                final rawStrength = resMap['strength']?.toString().trim() ?? 'Weak';
+                final normLower = rawStrength.toLowerCase();
+                final bool isStrong = normLower == 'strong';
+                final bool isModerate = normLower == 'moderate';
+                final bool isWeak = !isStrong && !isModerate;
+                final String strength = isStrong ? 'Strong' : (isModerate ? 'Moderate' : 'Weak');
+                final int breachCount = int.tryParse((resMap['pwned_count'] ?? resMap['breach_count'] ?? 0).toString()) ?? 0;
+                final int pwdLength = int.tryParse((resMap['password_length'] ?? resMap['length'] ?? password.length).toString()) ?? password.length;
+
+                return {
+                  'success': true,
+                  'length': pwdLength,
+                  'strength': strength,
+                  'is_strong': isStrong,
+                  'is_moderate': isModerate,
+                  'is_weak': isWeak,
+                  'breach_count': breachCount,
+                  'has_length': pwdLength >= 8,
+                  'has_upper': resMap['has_upper'] is bool ? resMap['has_upper'] as bool : localHasUpper,
+                  'has_lower': resMap['has_lower'] is bool ? resMap['has_lower'] as bool : localHasLower,
+                  'has_digit': resMap['has_digit'] is bool ? resMap['has_digit'] as bool : localHasDigit,
+                  'has_special': resMap['has_special'] is bool ? resMap['has_special'] as bool : localHasSpecial,
+                  'body': "Strength: $strength. Breach count: $breachCount exposure(s) found in public breach records.",
+                };
+              }
+            }
+          } catch (_) {}
+
+          // 2. HTML fallback parsing
           bool isStrong = body.contains('text-green-500">Strong') || body.contains('>Strong<');
           bool isModerate = body.contains('text-yellow-400">Moderate') || body.contains('>Moderate<') || body.contains('text-yellow-500">Moderate');
           bool isWeak = body.contains('text-red-500">Weak') || body.contains('>Weak<');
@@ -822,12 +869,6 @@ class ApiService {
             breachCount = int.tryParse(breachMatch.group(1) ?? '0') ?? 0;
           }
 
-          final hasLength = password.length >= 8;
-          final hasUpper = password.contains(RegExp(r'[A-Z]'));
-          final hasLower = password.contains(RegExp(r'[a-z]'));
-          final hasDigit = password.contains(RegExp(r'[0-9]'));
-          final hasSpecial = password.contains(RegExp(r'[!@#\$&*~_.,;:\-%^()]'));
-
           return {
             'success': true,
             'length': password.length,
@@ -836,11 +877,11 @@ class ApiService {
             'is_moderate': isModerate,
             'is_weak': isWeak,
             'breach_count': breachCount,
-            'has_length': hasLength,
-            'has_upper': hasUpper,
-            'has_lower': hasLower,
-            'has_digit': hasDigit,
-            'has_special': hasSpecial,
+            'has_length': localHasLength,
+            'has_upper': localHasUpper,
+            'has_lower': localHasLower,
+            'has_digit': localHasDigit,
+            'has_special': localHasSpecial,
             'body': "Strength: $strength. Breach count: $breachCount exposure(s) found in public breach records.",
           };
         }
@@ -997,14 +1038,14 @@ class ApiService {
           request.fields['csrfmiddlewaretoken'] = _csrfToken!;
         }
 
-        if (filePath != null && filePath.isNotEmpty) {
-          request.files.add(await http.MultipartFile.fromPath('qr_image', filePath));
-        } else if (fileBytes != null && fileBytes.isNotEmpty) {
+        if (fileBytes != null && fileBytes.isNotEmpty) {
           request.files.add(http.MultipartFile.fromBytes(
             'qr_image',
             fileBytes,
-            filename: fileName ?? 'qr_image.png',
+            filename: (fileName != null && fileName.isNotEmpty) ? fileName : 'qr_image.png',
           ));
+        } else if (filePath != null && filePath.isNotEmpty) {
+          request.files.add(await http.MultipartFile.fromPath('qr_image', filePath));
         } else {
           return {'success': false, 'message': 'Please select an image file to scan.'};
         }
@@ -1091,7 +1132,14 @@ class ApiService {
           };
         }
 
-        return {'success': false, 'message': 'Scan failed with code ${response.statusCode}'};
+        try {
+          final errJson = jsonDecode(response.body);
+          if (errJson is Map && errJson['message'] != null) {
+            return {'success': false, 'statusCode': response.statusCode, 'message': errJson['message'].toString()};
+          }
+        } catch (_) {}
+
+        return {'success': false, 'statusCode': response.statusCode, 'message': 'Scan failed with code ${response.statusCode}'};
       } catch (e) {
         if (attempt == 0) continue;
         return {'success': false, 'message': 'Network error: $e'};
@@ -1608,5 +1656,41 @@ class ApiService {
     } catch (e) {
       return {'success': false, 'message': 'Network error: $e'};
     }
+  }
+
+  /// Checks whether a newer APK release has been published on the backend.
+  static Future<Map<String, dynamic>> checkAppUpdate() async {
+    try {
+      final uri = Uri.parse('$_activeBaseUrl/app-version/');
+      final response = await http.get(
+        uri,
+        headers: {'Accept': 'application/json'},
+      ).timeout(const Duration(seconds: 6));
+
+      if (response.statusCode == 200) {
+        final json = jsonDecode(response.body);
+        if (json is Map && json['success'] == true) {
+          final remoteVersion = json['latest_version']?.toString().trim() ?? AppVersionConfig.versionName;
+          final remoteBuild = int.tryParse(json['latest_build_number']?.toString() ?? '0') ?? 0;
+          final hasUpdate = AppVersionConfig.isRemoteNewer(
+            remoteVersion: remoteVersion,
+            remoteBuildNumber: remoteBuild,
+          );
+          return {
+            'success': true,
+            'has_update': hasUpdate,
+            'latest_version': remoteVersion,
+            'latest_build_number': remoteBuild,
+            'version_display': json['version_display']?.toString() ?? 'v$remoteVersion (Build $remoteBuild)',
+            'arm64_apk_url': json['arm64_apk_url']?.toString() ?? '$_activeBaseUrl/media/app-arm64-v8a-release.apk',
+            'universal_apk_url': json['universal_apk_url']?.toString() ?? '$_activeBaseUrl/media/app-release.apk',
+            'arm64_size': json['arm64_size']?.toString() ?? '',
+            'universal_size': json['universal_size']?.toString() ?? '',
+            'release_notes': json['release_notes']?.toString() ?? '',
+          };
+        }
+      }
+    } catch (_) {}
+    return {'success': false, 'has_update': false};
   }
 }

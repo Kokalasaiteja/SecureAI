@@ -53,6 +53,7 @@ urlpatterns = [
     path('dispatch-verification/', views.dispatch_verification_challenge, name='dispatch_verification_challenge'),
     path('confirm-verification/', views.confirm_verification_challenge, name='confirm_verification_challenge'),
     path('download-apk/', views.download_apk, name='download_apk'),
+    path('app-version/', views.app_version_check, name='app_version_check'),
     path('media/app-arm64-v8a-release.apk', views.download_apk, {'apk_type': 'v8'}, name='download_apk_direct'),
     path('media/app-release.apk', views.download_apk, {'apk_type': 'universal'}, name='download_apk_universal'),
     path('503/', views.service_unavailable_view, name='service_unavailable'),

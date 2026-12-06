@@ -81,7 +81,7 @@
 
     <!-- Mode 2: Standard Upload Form -->
     <div id="upload-section" class="hidden space-y-4">
-      <form id="qr-form" method="POST" enctype="multipart/form-data" class="space-y-4 sm:space-y-5">
+      <form id="qr-form" action="{% url 'qr-scan' %}" method="POST" enctype="multipart/form-data" class="space-y-4 sm:space-y-5">
         {% csrf_token %}
         <input type="file" name="qr_image" id="qr-file-input" accept="image/*" class="hidden" onchange="previewUpload(this)">
 
@@ -114,7 +114,7 @@
     </div>
 
     <!-- Hidden form for submitting camera capture -->
-    <form id="camera-submit-form" method="POST" enctype="multipart/form-data" class="hidden">
+    <form id="camera-submit-form" action="{% url 'qr-scan' %}" method="POST" enctype="multipart/form-data" class="hidden">
       {% csrf_token %}
       <input type="file" name="qr_image" id="camera-hidden-file">
     </form>

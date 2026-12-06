@@ -43,13 +43,11 @@
         <i class="fas fa-brain"></i>
         <span>AI Threat Verdict</span>
       </div>
-      <p class="text-base sm:text-lg font-bold leading-relaxed
-        {% if 'Safe' in classification %}text-green-400
-        {% elif 'Phishing' in classification or 'Malicious' in classification %}text-red-400
+      <p class="text-sm sm:text-base font-semibold leading-relaxed whitespace-pre-line break-words
+        {% if 'Safe' in classification %}text-green-300
+        {% elif 'Phishing' in classification or 'Malicious' in classification %}text-red-300
         {% elif 'not detected' in classification %}text-gray-300
-        {% else %}text-yellow-400{% endif %}">
-        {{ classification }}
-      </p>
+        {% else %}text-yellow-300{% endif %}">{{ classification }}</p>
     </div>
 
     <div class="flex flex-col sm:flex-row items-center justify-center gap-3">

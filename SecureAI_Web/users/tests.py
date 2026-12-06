@@ -3324,3 +3324,153 @@ class PageInspectorTests(TestCase):
             self.assertIn("Documentation", result.page_title)
 
 
+class QrPasswordUpdateAndExplanationTests(TestCase):
+    """Tests for QR decoding/resilience, Password JSON verdicts, detailed explanations, and /app-version/."""
+
+    def setUp(self):
+        from django.contrib.auth.hashers import make_password
+        self.user = RegisteredUser.objects.create(
+            name='qrpwdtestuser',
+            email='qrpwdtest@example.com',
+            mobile='9876501234',
+            password=make_password('TestPass123!'),
+            is_active=True,
+        )
+        session = self.client.session
+        session['user_id'] = self.user.id
+        session['user_email'] = self.user.email
+        session.save()
+
+    def test_qr_decoder_handles_paytm_style_and_inverted_qrs(self):
+        import cv2
+        import numpy as np
+        import zxingcpp
+        from io import BytesIO
+        from PIL import Image
+        from users.qr_analyzer import decode_qr_from_bytes
+
+        payload = "upi://pay?pa=paytmqr281005050101test@paytm&pn=Demo%20Store&mc=5411"
+        bm = zxingcpp.create_barcode(payload, zxingcpp.BarcodeFormat.QRCode, ec_level='H')
+        raw_gray = np.array(zxingcpp.write_barcode_to_image(bm, scale=8, add_quiet_zones=False))
+        bgr = cv2.cvtColor(raw_gray, cv2.COLOR_GRAY2BGR)
+        bgr[raw_gray < 128] = [112, 41, 0]  # Paytm navy blue
+        h, w = bgr.shape[:2]
+        cv2.rectangle(bgr, (w // 2 - 20, h // 2 - 20), (w // 2 + 20, h // 2 + 20), (242, 186, 0), -1)
+
+        # Tall phone screenshot canvas with no quiet zone border around QR
+        canvas = np.full((1600, 800, 3), 245, dtype=np.uint8)
+        canvas[550:550 + h, 250:250 + w] = bgr
+        buf = BytesIO()
+        Image.fromarray(cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB)).save(buf, format='PNG')
+        self.assertEqual(decode_qr_from_bytes(buf.getvalue()), payload)
+
+        # Dark-mode inverted QR
+        inv_canvas = 255 - canvas
+        buf2 = BytesIO()
+        Image.fromarray(cv2.cvtColor(inv_canvas, cv2.COLOR_BGR2RGB)).save(buf2, format='PNG')
+        self.assertEqual(decode_qr_from_bytes(buf2.getvalue()), payload)
+
+    def test_qr_scan_view_resilient_when_gemini_fails_with_404(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from io import BytesIO
+        import zxingcpp
+        import numpy as np
+        from PIL import Image
+
+        bm = zxingcpp.create_barcode("https://secure-login-verify-paytm.xyz/kyc", zxingcpp.BarcodeFormat.QRCode)
+        img_arr = np.array(zxingcpp.write_barcode_to_image(bm, scale=6))
+        buf = BytesIO()
+        Image.fromarray(img_arr).save(buf, format='PNG')
+        uploaded = SimpleUploadedFile("test_qr.png", buf.getvalue(), content_type="image/png")
+
+        with patch('users.views.audit_all_urls', return_value=None):
+            with patch('users.views.classify_url_with_langchain', side_effect=Exception("404 models/gemini-1.5-flash is not found")):
+                resp = self.client.post('/scan-qr/', {'qr_image': uploaded}, HTTP_ACCEPT='application/json')
+
+        # Must NEVER fail with 400 or 404 when QR is decoded and LLM throws 404
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data['success'])
+        self.assertTrue(data['detected'])
+        self.assertEqual(data['url'], "https://secure-login-verify-paytm.xyz/kyc")
+        self.assertIn("Simple Guide:", data['classification'])
+        self.assertIn("Technical Details:", data['classification'])
+
+    def test_qr_scan_view_paytm_upi_payment_qr(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from io import BytesIO
+        import zxingcpp
+        import numpy as np
+        from PIL import Image
+
+        upi_uri = "upi://pay?pa=paytmqr123@paytm&pn=CoffeeShop&am=150"
+        bm = zxingcpp.create_barcode(upi_uri, zxingcpp.BarcodeFormat.QRCode)
+        img_arr = np.array(zxingcpp.write_barcode_to_image(bm, scale=6))
+        buf = BytesIO()
+        Image.fromarray(img_arr).save(buf, format='PNG')
+        uploaded = SimpleUploadedFile("upi_qr.png", buf.getvalue(), content_type="image/png")
+
+        resp = self.client.post('/scan-qr/', {'qr_image': uploaded}, HTTP_ACCEPT='application/json')
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data['success'])
+        self.assertTrue(data['detected'])
+        self.assertEqual(data['url'], upi_uri)
+        self.assertIn("Safe", data['classification'])
+        self.assertIn("CoffeeShop", data['classification'])
+        self.assertIn("paytmqr123@paytm", data['classification'])
+
+    def test_password_analyzer_json_returns_weak_moderate_and_strong(self):
+        with patch('users.views.requests.get') as mock_get:
+            mock_resp = MagicMock()
+            mock_resp.status_code = 200
+            mock_resp.text = ""
+            mock_get.return_value = mock_resp
+
+            r_mod = self.client.post('/password-analyzer/', {'password': 'Abcdef12'}, HTTP_ACCEPT='application/json')
+            self.assertEqual(r_mod.status_code, 200)
+            self.assertEqual(r_mod.json()['result']['strength'], 'Moderate')
+
+            r_str = self.client.post('/password-analyzer/', {'password': 'Abcdefgh1234!@'}, HTTP_ACCEPT='application/json')
+            self.assertEqual(r_str.status_code, 200)
+            self.assertEqual(r_str.json()['result']['strength'], 'Strong')
+
+    def test_sms_detailed_explanation_bullets_separated(self):
+        with patch('users.views.audit_all_urls') as mock_audit:
+            mock_audit.return_value = URLAuditBatchResult(
+                has_links=True,
+                total_detected_links=1,
+                scanned_links_count=1,
+                omitted_links_count=0,
+                url_audit_timeout=False,
+                threat_intel_checked=False,
+                is_unsafe=True,
+                first_unsafe_url="https://hellobpcl.in/b2c/LPG",
+                first_unsafe_reason="SSL self-signed certificate",
+                summary="Audited 1 of 1 links.",
+                url_audits=[]
+            )
+            with patch('users.views.get_spam_chain') as mock_chain:
+                mock_chain.return_value.invoke.side_effect = RuntimeError("429 quota")
+                resp = self.client.post('/detect_spam/', {
+                    'message': 'Urgent BPCL LPG subsidy update! Visit https://hellobpcl.in/b2c/LPG immediately.'
+                }, HTTP_ACCEPT='application/json')
+
+        self.assertEqual(resp.status_code, 200)
+        exp = resp.json()['explanation']
+        self.assertNotIn("Content analysis: •", exp)
+        self.assertIn("\n• Security Policy Notice:", exp)
+        self.assertIn("\n• What This Means (Simple Explanation):", exp)
+        self.assertIn("\n• Technical Forensic Details:", exp)
+
+    def test_app_version_endpoint_returns_valid_metadata(self):
+        resp = self.client.get('/app-version/')
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data['success'])
+        self.assertIn('latest_version', data)
+        self.assertIn('latest_build_number', data)
+        self.assertGreaterEqual(int(data['latest_build_number']), 25)
+        self.assertIn('arm64_apk_url', data)
+
+

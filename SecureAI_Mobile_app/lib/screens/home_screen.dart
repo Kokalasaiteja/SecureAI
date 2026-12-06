@@ -7,10 +7,22 @@ import '../widgets/glass_card.dart';
 import '../widgets/constellation_background.dart';
 import '../widgets/app_drawer.dart';
 import '../widgets/secure_ai_app_bar.dart';
+import '../widgets/app_update_dialog.dart';
 import '../services/api_service.dart';
 
-class HomeScreen extends StatelessWidget {
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  @override
+  void initState() {
+    super.initState();
+    AppUpdateChecker.checkOnceAfterFrame(context);
+  }
 
   @override
   Widget build(BuildContext context) {

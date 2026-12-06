@@ -442,12 +442,120 @@ class _EmailPhishingScreenState extends State<EmailPhishingScreen> {
       );
     }
 
-    final rawLines = rawText.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+    final normalizedText = rawText
+        .replaceAll(RegExp(r'\bContent analysis:\s*', caseSensitive: false), '\n')
+        .replaceAll(RegExp(r'\s+•\s+'), '\n• ');
+    final rawLines = normalizedText.split('\n').where((l) => l.trim().isNotEmpty).toList();
     final List<Widget> items = [];
+    final List<String> linkSubParts = [];
+    bool inLinkBlock = false;
+
+    void flushLinkBlock() {
+      if (linkSubParts.isEmpty) return;
+      final subWidgets = <Widget>[];
+      for (int i = 0; i < linkSubParts.length; i++) {
+        final part = linkSubParts[i];
+        final colonIdx = part.indexOf(':');
+        if (colonIdx > 0 && colonIdx < 65 && !part.toLowerCase().startsWith('http')) {
+          final heading = part.substring(0, colonIdx).trim();
+          final detail = part.substring(colonIdx + 1).trim();
+          final isAlert = heading.toLowerCase().contains('alert') || heading.toLowerCase().contains('warning');
+          subWidgets.add(
+            Padding(
+              padding: EdgeInsets.only(top: i > 0 ? 6.0 : 0.0),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    margin: const EdgeInsets.only(top: 5, right: 6),
+                    width: 5,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: isAlert ? const Color(0xFFFBBF24) : const Color(0xFF60A5FA),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  Expanded(
+                    child: RichText(
+                      text: TextSpan(
+                        children: [
+                          TextSpan(
+                            text: "$heading: ",
+                            style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 13),
+                          ),
+                          TextSpan(
+                            text: detail,
+                            style: TextStyle(
+                              color: isAlert ? const Color(0xFFFDE68A) : const Color(0xFFE5E7EB),
+                              fontSize: 13,
+                              height: 1.4,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        } else {
+          subWidgets.add(
+            Padding(
+              padding: EdgeInsets.only(top: i > 0 ? 4.0 : 0.0),
+              child: Text(
+                part,
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: Color(0xFFE5E7EB),
+                  height: 1.45,
+                ),
+              ),
+            ),
+          );
+        }
+      }
+
+      items.add(
+        Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: const Color(0xFF1E3A8A).withValues(alpha: 0.35),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: const Color(0xFF3B82F6), width: 1.5),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: const [
+                  Icon(Icons.link_rounded, color: Color(0xFF60A5FA), size: 18),
+                  SizedBox(width: 8),
+                  Text(
+                    "LINK VERIFICATION",
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1.1,
+                      color: Color(0xFF60A5FA),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              ...subWidgets,
+            ],
+          ),
+        ),
+      );
+      linkSubParts.clear();
+      inLinkBlock = false;
+    }
 
     for (final rawLine in rawLines) {
       bool isBullet = false;
-      String line = rawLine;
+      String line = rawLine.trim();
 
       if (line.startsWith('* ') || line.startsWith('- ') || line.startsWith('• ')) {
         isBullet = true;
@@ -457,120 +565,31 @@ class _EmailPhishingScreenState extends State<EmailPhishingScreen> {
       // Separate Link Verification into a dedicated prominent card
       final isLink = RegExp(r'^Link Verification\s*:', caseSensitive: false).hasMatch(line);
       if (isLink) {
+        flushLinkBlock();
+        inLinkBlock = true;
         final bodyText = line.replaceFirst(RegExp(r'^Link Verification\s*:\s*', caseSensitive: false), '').trim();
-        final subParts = <String>[];
-        for (final rp in bodyText.split('\n')) {
-          final t = rp.trim().replaceFirst(RegExp(r'^[\*\-•]\s*'), '');
-          if (t.isEmpty) continue;
-          final splits = t.split(RegExp(r'(?=\bDestination Page:\s*|\bSecurity Alert:\s*|\bForm Details:\s*|\bForm Analysis:\s*|\bContent Status:\s*)', caseSensitive: false));
-          for (final sp in splits) {
-            if (sp.trim().isNotEmpty) subParts.add(sp.trim());
-          }
+        final splits = bodyText.split(RegExp(r'(?=\bDestination Page:\s*|\bSecurity Alert:\s*|\bForm Details:\s*|\bForm Analysis:\s*|\bContent Status:\s*)', caseSensitive: false));
+        for (final sp in splits) {
+          if (sp.trim().isNotEmpty) linkSubParts.add(sp.trim());
         }
-
-        final subWidgets = <Widget>[];
-        for (int i = 0; i < subParts.length; i++) {
-          final part = subParts[i];
-          final colonIdx = part.indexOf(':');
-          if (colonIdx > 0 && !part.toLowerCase().startsWith('http')) {
-            final heading = part.substring(0, colonIdx).trim();
-            final detail = part.substring(colonIdx + 1).trim();
-            final isAlert = heading.toLowerCase().contains('alert') || heading.toLowerCase().contains('warning');
-            subWidgets.add(
-              Padding(
-                padding: EdgeInsets.only(top: i > 0 ? 6.0 : 0.0),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      margin: const EdgeInsets.only(top: 5, right: 6),
-                      width: 5,
-                      height: 5,
-                      decoration: BoxDecoration(
-                        color: isAlert ? const Color(0xFFFBBF24) : const Color(0xFF60A5FA),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    Expanded(
-                      child: RichText(
-                        text: TextSpan(
-                          children: [
-                            TextSpan(
-                              text: "$heading: ",
-                              style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 13),
-                            ),
-                            TextSpan(
-                              text: detail,
-                              style: TextStyle(
-                                color: isAlert ? const Color(0xFFFDE68A) : const Color(0xFFE5E7EB),
-                                fontSize: 13,
-                                height: 1.4,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          } else {
-            subWidgets.add(
-              Padding(
-                padding: EdgeInsets.only(top: i > 0 ? 4.0 : 0.0),
-                child: Text(
-                  part,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: Color(0xFFE5E7EB),
-                    height: 1.45,
-                  ),
-                ),
-              ),
-            );
-          }
-        }
-
-        items.add(
-          Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFF1E3A8A).withValues(alpha: 0.35),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: const Color(0xFF3B82F6), width: 1.5),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: const [
-                    Icon(Icons.link_rounded, color: Color(0xFF60A5FA), size: 18),
-                    SizedBox(width: 8),
-                    Text(
-                      "LINK VERIFICATION",
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 1.1,
-                        color: Color(0xFF60A5FA),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                ...subWidgets,
-              ],
-            ),
-          ),
-        );
         continue;
+      }
+
+      if (inLinkBlock &&
+          (RegExp(r'^(Destination Page|Security Alert|Form Details|Form Analysis|Content Status)\s*:', caseSensitive: false).hasMatch(line) ||
+              rawLine.startsWith('  '))) {
+        final splits = line.split(RegExp(r'(?=\bDestination Page:\s*|\bSecurity Alert:\s*|\bForm Details:\s*|\bForm Analysis:\s*|\bContent Status:\s*)', caseSensitive: false));
+        for (final sp in splits) {
+          if (sp.trim().isNotEmpty) linkSubParts.add(sp.trim());
+        }
+        continue;
+      } else if (inLinkBlock) {
+        flushLinkBlock();
       }
 
       // Check for Heading: Body pattern
       final colonIndex = line.indexOf(':');
-      if (colonIndex > 0 && !line.toLowerCase().startsWith('http://') && !line.toLowerCase().startsWith('https://')) {
+      if (colonIndex > 0 && colonIndex < 65 && !line.toLowerCase().startsWith('http://') && !line.toLowerCase().startsWith('https://')) {
         final heading = line.substring(0, colonIndex).replaceAll('*', '').trim();
         final body = line.substring(colonIndex + 1).replaceAll('*', '').trim();
 
@@ -727,6 +746,7 @@ class _EmailPhishingScreenState extends State<EmailPhishingScreen> {
         );
       }
     }
+    flushLinkBlock();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

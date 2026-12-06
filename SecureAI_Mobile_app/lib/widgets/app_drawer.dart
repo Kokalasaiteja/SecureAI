@@ -1,7 +1,9 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
+import '../config/app_version.dart';
 import '../services/api_service.dart';
+import 'app_update_dialog.dart';
 
 class AppDrawer extends StatelessWidget {
   final String currentRoute;
@@ -259,11 +261,26 @@ class AppDrawer extends StatelessWidget {
         ),
 
         // Public Footer
-        const Padding(
-          padding: EdgeInsets.all(16),
-          child: Text(
-            "© 2026 SecureAI",
-            style: TextStyle(fontSize: 11, color: Colors.grey),
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              TextButton.icon(
+                onPressed: () {
+                  Navigator.pop(context);
+                  AppUpdateChecker.checkAndPrompt(context, manual: true);
+                },
+                icon: const Icon(Icons.system_update_rounded, color: AppTheme.accentTeal, size: 16),
+                label: const Text(
+                  "Check for App Updates",
+                  style: TextStyle(color: AppTheme.accentTeal, fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+              ),
+              Text(
+                "${AppVersionConfig.displayVersion} • © 2026 SecureAI",
+                style: const TextStyle(fontSize: 11, color: Colors.grey),
+              ),
+            ],
           ),
         ),
       ],
@@ -363,6 +380,36 @@ class AppDrawer extends StatelessWidget {
               const SizedBox(height: 12),
               const Divider(color: Colors.white12),
               const SizedBox(height: 8),
+
+              // Check for Updates Action
+              Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                decoration: BoxDecoration(
+                  color: AppTheme.accentTeal.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppTheme.accentTeal.withValues(alpha: 0.25)),
+                ),
+                child: ListTile(
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  leading: const Icon(Icons.system_update_rounded, color: AppTheme.accentTeal, size: 22),
+                  title: const Text(
+                    "Check for Updates",
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF5EEAD4),
+                    ),
+                  ),
+                  subtitle: Text(
+                    AppVersionConfig.displayVersion,
+                    style: const TextStyle(fontSize: 11, color: Colors.white54),
+                  ),
+                  onTap: () {
+                    Navigator.pop(context);
+                    AppUpdateChecker.checkAndPrompt(context, manual: true);
+                  },
+                ),
+              ),
 
               // Logout Button Container Box (Matching Image 1)
               Container(

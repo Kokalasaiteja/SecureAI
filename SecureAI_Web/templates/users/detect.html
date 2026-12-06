@@ -66,7 +66,10 @@
 
         function renderSmsExplanationHtml(rawText) {
           if (!rawText) return '<p class="text-gray-300 text-xs sm:text-sm">No detailed explanation is available.</p>';
-          const lines = rawText.split('\n');
+          const normalizedText = rawText
+            .replace(/\bContent analysis:\s*/gi, '\n')
+            .replace(/\s+•\s+/g, '\n• ');
+          const lines = normalizedText.split('\n');
           let outputHtml = '';
           let inLinkBlock = false;
           let linkSubItems = [];
@@ -122,7 +125,7 @@
             if (isLinkLine) {
               inLinkBlock = true;
               const bodyText = trimmed.replace(/^[\*\-•]?\s*Link Verification\s*:\s*/i, '').trim();
-              let splitParts = bodyText.split(/(?=\bDestination Page:\s*|\bSecurity Alert:\s*|\bForm Details:\s*|\bContent Status:\s*)/i);
+              let splitParts = bodyText.split(/(?=\bDestination Page:\s*|\bSecurity Alert:\s*|\bForm Details:\s*|\bForm Analysis:\s*|\bContent Status:\s*)/i);
               for (let sp of splitParts) {
                 if (sp.trim()) linkSubItems.push(sp.trim());
               }
@@ -137,11 +140,12 @@
               continue;
             } else if (inLinkBlock) {
               outputHtml += renderLinkBlock();
+              linkSubItems = [];
               inLinkBlock = false;
             }
 
             // Other bullet points or heading:body items
-            let bulletMatch = trimmed.match(/^[\*\-•]?\s*([^:]+)\s*:\s*(.+)$/);
+            let bulletMatch = trimmed.match(/^[\*\-•]?\s*([^:\n]{1,65}?)\s*:\s*(.+)$/);
             if (trimmed.toLowerCase().startsWith('http://') || trimmed.toLowerCase().startsWith('https://')) {
               bulletMatch = null;
             }

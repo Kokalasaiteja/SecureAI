@@ -22,6 +22,7 @@ langchain-google-genai
 # Computer Vision (QR Code Threat Scanner)
 # IMPORTANT: headless is used to save memory and avoid system GUI dependencies on Render
 opencv-python-headless==4.10.0.84
+zxing-cpp>=2.2.0
 
 # Machine Learning (User Behavior Anomaly Detection)
 scikit-learn==1.6.1

@@ -4,9 +4,21 @@ import '../widgets/glass_card.dart';
 import '../widgets/constellation_background.dart';
 import '../widgets/app_drawer.dart';
 import '../widgets/secure_ai_app_bar.dart';
+import '../widgets/app_update_dialog.dart';
 
-class PublicHomeScreen extends StatelessWidget {
+class PublicHomeScreen extends StatefulWidget {
   const PublicHomeScreen({super.key});
+
+  @override
+  State<PublicHomeScreen> createState() => _PublicHomeScreenState();
+}
+
+class _PublicHomeScreenState extends State<PublicHomeScreen> {
+  @override
+  void initState() {
+    super.initState();
+    AppUpdateChecker.checkOnceAfterFrame(context);
+  }
 
   @override
   Widget build(BuildContext context) {

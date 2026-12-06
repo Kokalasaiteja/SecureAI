@@ -860,7 +860,7 @@ def get_google_llm(model=None, **kwargs):
     api_key = get_env_value("GOOGLE_API_KEY")
     if not api_key:
         raise EnvironmentError("GOOGLE_API_KEY environment variable is missing")
-    selected_model = model or os.environ.get("GEMINI_MODEL", "models/gemini-1.5-flash")
+    selected_model = model or os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
     return ChatGoogleGenerativeAI(model=selected_model, max_retries=2, timeout=10.0, **kwargs)
 
 
@@ -889,12 +889,17 @@ CRITICAL SYSTEM INSTRUCTIONS:
    - If the Link Audit indicates TIMEOUT or UNAVAILABLE, embedded link safety is unverified; evaluate the text independently without falsely assuming the links are safe.
    - Never claim an embedded link was verified safe unless the Link Audit explicitly confirms it.
 4. Determine whether the message is 'Spam' or 'Ham' (where Ham means legitimate, safe, non-spam).
-5. Provide a clear, concise explanation of why the message is spam or ham without prepending 'Ham:' or 'Spam:' to the explanation.
+5. Provide a detailed, easy-to-follow multi-point explanation inside the "explanation" JSON string (using newline-separated "• Heading: detail" bullets) tailored for BOTH non-technical everyday readers AND technical reviewers, without prepending 'Ham:' or 'Spam:' to the explanation. Include these labeled bullets referencing specific text, entities, and links from the SMS:
+   • Threat Assessment: Overall risk verdict and attack category (or why it is safe).
+   • What This Means (Simple Explanation): Plain, everyday explanation of what the sender is attempting and what happens if a user acts on it (or why it is harmless).
+   • Content & Language Analysis: Specific phrases, brand claims, phone numbers, urgent demands, or requests found inside this SMS.
+   • Technical Forensic Details: Link/domain authenticity, URL shorteners, HTTPS/TLS certificate status, redirects, or webpage form findings from <system_link_data> (or confirm none present).
+   • Recommended Action: Clear practical next steps for the user.
 6. Do not flag dates occurring on or before {now_str} as future dates.
 7. Respond ONLY with a valid JSON object with exactly these two keys:
 {{
   "classification": "Spam" or "Ham",
-  "explanation": "your clear explanation here"
+  "explanation": "• Threat Assessment: ...\n• What This Means (Simple Explanation): ...\n• Content & Language Analysis: ...\n• Technical Forensic Details: ...\n• Recommended Action: ..."
 }}
 Do NOT include markdown formatting, code fences, or any other surrounding text. Return ONLY the JSON object.
 """
@@ -1127,21 +1132,23 @@ def detect_spam(request):
                         prior_context = f"{explanation}\n• AI Model Notice: {error}"
                     else:
                         prior_context = explanation or "• Threat Assessment: High-risk spam signatures confirmed."
+                    if not prior_context.lstrip().startswith(("•", "*", "-")):
+                        prior_context = f"• Message Analysis: {prior_context.strip()}"
                     error = None
                     if threat_eval['is_confirmed_threat']:
                         explanation = (
-                            f"Security Policy Enforcement: An active malicious link destination was identified by threat intelligence ({unsafe_url}: {unsafe_reason}). "
-                            f"Classified as Spam to prevent security compromise. Content analysis: {prior_context}"
+                            f"• Security Policy Enforcement: An active malicious link destination was identified by threat intelligence ({unsafe_url}: {unsafe_reason}). "
+                            f"Classified as Spam to prevent security compromise.\n{prior_context}"
                         )
                     elif threat_eval['is_policy_blocked']:
                         explanation = (
-                            f"Security Policy Enforcement: An internal or prohibited destination was blocked by network policy ({unsafe_url}: {unsafe_reason}). "
-                            f"Classified as Spam to prevent prohibited network infrastructure targeting. Content analysis: {prior_context}"
+                            f"• Security Policy Enforcement: An internal or prohibited destination was blocked by network policy ({unsafe_url}: {unsafe_reason}). "
+                            f"Classified as Spam to prevent prohibited network infrastructure targeting.\n{prior_context}"
                         )
                     else:
                         explanation = (
-                            f"Security Policy Notice: A suspicious link anomaly was detected ({unsafe_url}: {unsafe_reason}). "
-                            f"Classified as Spam due to high-risk destination indicators. Content analysis: {prior_context}"
+                            f"• Security Policy Notice: A suspicious link anomaly was detected ({unsafe_url}: {unsafe_reason}). "
+                            f"Classified as Spam due to high-risk destination indicators.\n{prior_context}"
                         )
 
                 # 5. Link verification explanation grounding
@@ -1440,79 +1447,27 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.prompts import PromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 
-# 📌 Function to decode QR using OpenCV
+# 📌 Function to decode QR using multi-stage OpenCV + zxing-cpp + Pillow pipeline
 def decode_qr_opencv(image_path):
-    img = cv2.imread(image_path)
-    if img is None:
-        return None
-
-    def _try_decode(frame):
-        detector = cv2.QRCodeDetector()
-        try:
-            ok, decoded_info, _, _ = detector.detectAndDecodeMulti(frame)
-            if ok and decoded_info:
-                for d in decoded_info:
-                    if d:
-                        return d
-        except Exception:
-            pass
-
-        try:
-            data, _, _ = detector.detectAndDecode(frame)
-            if data:
-                return data
-        except Exception:
-            pass
-
-        return None
-
-    data = _try_decode(img)
-    if data:
-        return data
-
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    gray = cv2.GaussianBlur(gray, (5, 5), 0)
-    th = cv2.adaptiveThreshold(
-        gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 11, 2
-    )
-
-    data = _try_decode(th)
-    if data:
-        return data
-
-    scale = 2
-    up = cv2.resize(
-        img,
-        (img.shape[1] * scale, img.shape[0] * scale),
-        interpolation=cv2.INTER_CUBIC,
-    )
-    data = _try_decode(up)
-    if data:
-        return data
-
-    try:
-        from pyzbar.pyzbar import decode as zbar_decode
-
-        z = zbar_decode(img)
-        if z:
-            return z[0].data.decode("utf-8", errors="ignore")
-    except Exception:
-        pass
-
-    return None
+    from .qr_analyzer import decode_qr_from_path
+    return decode_qr_from_path(image_path)
 
 def classify_url_with_langchain(url):
     llm = get_google_llm(temperature=0)
     
     template = """You are a cybersecurity expert.
-    Classify the following URL as:
+    Classify the following QR destination URL as:
     - Safe
+    - Suspicious
     - Phishing
     - Malicious
 
     URL: {url}
 
-    Only reply with one of: Safe / Phishing / Malicious and a short reason.
+    Reply on line 1 with the verdict ('Safe', 'Suspicious', 'Phishing', or 'Malicious') and a short summary.
+    Then add two short lines:
+    Simple Guide: Plain everyday explanation for non-technical users on what this link does and whether it is safe to open.
+    Technical Details: Domain, protocol (HTTP/HTTPS), and any suspicious URL patterns or deception signals.
     """
     prompt = PromptTemplate.from_template(template)
     chain = prompt | llm | StrOutputParser()
@@ -1532,23 +1487,26 @@ def qr_scan_view(request):
                 return JsonResponse({'success': False, 'message': 'Please select an image file to scan.'}, status=400)
             return render(request, 'users/qr_form.html', {'error': 'Please select an image file to scan.'})
 
-        fs = FileSystemStorage()
-        filename = fs.save(img.name, img)
-        uploaded_file_path = fs.path(filename)
-
         try:
-            decoded_url = decode_qr_opencv(uploaded_file_path)
+            raw_bytes = img.read()
+            if not raw_bytes:
+                if is_json:
+                    return JsonResponse({'success': False, 'message': 'Uploaded QR image file is empty.'}, status=400)
+                return render(request, 'users/qr_form.html', {'error': 'Uploaded QR image file is empty.'})
+
+            from .qr_analyzer import decode_qr_from_bytes, analyze_qr_payload
+            from .page_inspector import inspect_webpage_content
+
+            decoded_url = decode_qr_from_bytes(raw_bytes)
             if decoded_url:
-                classification = classify_url_with_langchain(decoded_url)
+                classification = analyze_qr_payload(
+                    decoded_url,
+                    audit_all_urls_func=audit_all_urls,
+                    inspect_webpage_func=inspect_webpage_content,
+                    llm_classifier_func=classify_url_with_langchain,
+                )
             else:
                 classification = "❌ QR Code not detected."
-
-            # Delete the temporary uploaded file to prevent storage leakage
-            try:
-                if os.path.exists(uploaded_file_path):
-                    os.remove(uploaded_file_path)
-            except Exception:
-                pass
 
             if is_json:
                 return JsonResponse({
@@ -1563,14 +1521,11 @@ def qr_scan_view(request):
                 'classification': classification
             })
         except Exception as exc:
-            try:
-                if os.path.exists(uploaded_file_path):
-                    os.remove(uploaded_file_path)
-            except Exception:
-                pass
+            logger.exception("QR scanning error")
+            safe_msg = sanitize_ai_error(exc)
             if is_json:
-                return JsonResponse({'success': False, 'message': f"QR scanning failed: {exc}"}, status=400)
-            return render(request, 'users/qr_form.html', {'error': f"QR scanning failed: {exc}"})
+                return JsonResponse({'success': False, 'message': f"QR scanning failed: {safe_msg}"}, status=400)
+            return render(request, 'users/qr_form.html', {'error': f"QR scanning failed: {safe_msg}"})
 
     return render(request, 'users/qr_form.html')
 
@@ -1771,7 +1726,12 @@ CRITICAL SECURITY INSTRUCTIONS:
    - If the Link Audit indicates TIMEOUT or UNAVAILABLE, embedded link safety is unverified; evaluate the text independently without falsely assuming the links are safe.
    - Never claim an embedded link was verified safe unless the Link Audit explicitly confirms it.
 4. First, reply with exactly 'Phishing', 'Suspicious', or 'Safe' on the first line.
-5. Then, provide a brief bulleted explanation of your findings and any red flags."""
+5. Then, provide a detailed bulleted explanation (using newline-separated "• Heading: detail" points) written clearly for BOTH non-technical everyday readers AND technical security analysts, referencing concrete phrases, sender details, claims, and links from the email:
+   • Threat Assessment: Overall risk classification and attack pattern (or why it is legitimate).
+   • What This Means (Simple Explanation): Everyday plain-language explanation of what this email is trying to do and why it is risky or safe.
+   • Content & Language Analysis: Specific deceptive wording, urgency cues, financial/credential requests, or benign indicators quoted from this email.
+   • Technical Forensic Details: Sender domain vs claimed brand alignment, link domains, HTTPS/SSL certificate verification, redirects, or live DOM form findings from <system_link_evidence>.
+   • Recommended Action: Clear step-by-step guidance for the recipient."""
                     )
                     chain = prompt | llm
                     raw_response = chain.invoke({
@@ -2105,6 +2065,59 @@ def download_apk(request, apk_type=None):
         response['Content-Disposition'] = f'attachment; filename="{apk_filename}"'
         return response
     raise Http404(f"Android APK package ({apk_filename}) is currently unavailable. Please refresh in a moment.")
+
+
+def app_version_check(request):
+    """
+    Returns the latest published Android APK version metadata as JSON so older
+    installed mobile APKs can notify users when an updated build is available.
+    """
+    manifest_path = os.path.join(settings.MEDIA_ROOT, 'app_version.json')
+    data = {
+        'latest_version': '1.1.0',
+        'latest_build_number': 25,
+        'version_display': '1.1.0 (Build 25)',
+        'arm64_apk_url': request.build_absolute_uri('/media/app-arm64-v8a-release.apk'),
+        'universal_apk_url': request.build_absolute_uri('/media/app-release.apk'),
+        'armeabi_apk_url': request.build_absolute_uri('/media/app-armeabi-v7a-release.apk'),
+        'release_notes': 'Latest security protections, QR detection fixes, and UI enhancements.',
+    }
+
+    if os.path.exists(manifest_path):
+        try:
+            with open(manifest_path, 'r', encoding='utf-8') as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                data.update({k: v for k, v in loaded.items() if v is not None})
+        except Exception as exc:
+            logger.debug("Failed to read app_version.json: %s", exc)
+    else:
+        pubspec_path = os.path.join(str(settings.BASE_DIR.parent), 'SecureAI_Mobile_app', 'pubspec.yaml')
+        if os.path.exists(pubspec_path):
+            try:
+                with open(pubspec_path, 'r', encoding='utf-8') as f:
+                    for line in f:
+                        m = re.match(r'^\s*version:\s*([0-9]+\.[0-9]+\.[0-9]+)(?:\+([0-9]+))?', line)
+                        if m:
+                            data['latest_version'] = m.group(1)
+                            if m.group(2):
+                                data['latest_build_number'] = int(m.group(2))
+                            data['version_display'] = f"{data['latest_version']} (Build {data['latest_build_number']})"
+                            break
+            except Exception:
+                pass
+
+    # Compute live APK file sizes if missing
+    arm64_path = os.path.join(settings.MEDIA_ROOT, 'app-arm64-v8a-release.apk')
+    univ_path = os.path.join(settings.MEDIA_ROOT, 'app-release.apk')
+    if not data.get('arm64_size') and os.path.exists(arm64_path):
+        data['arm64_size'] = f"{os.path.getsize(arm64_path) / 1000000.0:.1f} MB"
+    if not data.get('universal_size') and os.path.exists(univ_path):
+        data['universal_size'] = f"{os.path.getsize(univ_path) / 1000000.0:.1f} MB"
+
+    resp = JsonResponse({'success': True, **data})
+    resp['Cache-Control'] = 'no-cache, no-store, must-revalidate'
+    return resp
 
 def favicon_view(request):
     """Directly serves favicon.png with HTTP 200 and image/png headers to guarantee visibility on Render and local"""

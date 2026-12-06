@@ -94,9 +94,9 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
       final picked = await _picker.pickImage(
         source: source,
         preferredCameraDevice: preferredCamera,
-        maxWidth: 1600,
-        maxHeight: 1600,
-        imageQuality: 90,
+        maxWidth: 2048,
+        maxHeight: 2048,
+        imageQuality: 95,
       );
 
       await prefs.remove('resume_route');
@@ -663,8 +663,9 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
                 Text(
                   classification,
                   style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
+                    fontSize: 14.5,
+                    height: 1.45,
+                    fontWeight: FontWeight.w600,
                     color: isSafe
                         ? const Color(0xFF4ADE80)
                         : (isPhishing)

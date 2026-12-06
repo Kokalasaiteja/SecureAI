@@ -34,6 +34,7 @@ SecureAI_Web/media/*
 !SecureAI_Web/media/models/
 !SecureAI_Web/media/models/*.pkl
 !SecureAI_Web/media/*.apk
+!SecureAI_Web/media/app_version.json
 static_root/
 staticfiles/
 SecureAI_Web/staticfiles/
