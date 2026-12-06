@@ -1681,7 +1681,7 @@ class ApiService {
             'has_update': hasUpdate,
             'latest_version': remoteVersion,
             'latest_build_number': remoteBuild,
-            'version_display': json['version_display']?.toString() ?? 'v$remoteVersion (Build $remoteBuild)',
+            'version_display': json['version_display']?.toString() ?? 'v$remoteVersion',
             'arm64_apk_url': json['arm64_apk_url']?.toString() ?? '$_activeBaseUrl/media/app-arm64-v8a-release.apk',
             'universal_apk_url': json['universal_apk_url']?.toString() ?? '$_activeBaseUrl/media/app-release.apk',
             'arm64_size': json['arm64_size']?.toString() ?? '',

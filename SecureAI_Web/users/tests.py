@@ -3493,14 +3493,38 @@ class QrPasswordUpdateAndExplanationTests(TestCase):
         self.assertIn("\n• Technical Forensic Details:", exp)
 
     def test_app_version_endpoint_returns_valid_metadata(self):
+        import importlib.util
+        import os
+
         resp = self.client.get('/app-version/')
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
         self.assertTrue(data['success'])
         self.assertIn('latest_version', data)
         self.assertIn('latest_build_number', data)
-        self.assertGreaterEqual(int(data['latest_build_number']), 25)
+        self.assertGreaterEqual(int(data['latest_build_number']), 28)
         self.assertIn('arm64_apk_url', data)
+
+        # Verify strict SemVer 1.0.0 progression (no decimal rollover at 9)
+        script_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'scripts', 'update_apk_sizes.py')
+        spec = importlib.util.spec_from_file_location('update_apk_sizes', script_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        self.assertEqual(data['latest_version'], '1.0.0')
+        self.assertEqual(mod.step_version('1.0.0', 'patch'), '1.0.1')
+        self.assertEqual(mod.step_version('1.0.9', 'patch'), '1.0.10')
+        self.assertEqual(mod.step_version('1.0.10', 'minor'), '1.1.0')
+        self.assertEqual(mod.step_version('1.9.9', 'minor'), '1.10.0')
+        self.assertEqual(mod.step_version('1.9.9', 'major'), '2.0.0')
+        self.assertEqual(mod.detect_bump_type('fix: correct OTP parsing'), 'patch')
+        self.assertEqual(mod.detect_bump_type('feat: add QR export button'), 'minor')
+        self.assertEqual(mod.detect_bump_type('feat!: redesign auth flow'), 'major')
+        self.assertEqual(mod.detect_bump_type('chore: update\n\nBREAKING CHANGE: API v2'), 'major')
+        repo_root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
+        self.assertEqual(mod.resolve_release_version(repo_root, run_number=28), ('1.0.0', 28))
+        self.assertEqual(mod.resolve_release_version(repo_root, run_number=29, commit_message='fix: patch'), ('1.0.1', 29))
+        self.assertEqual(mod.resolve_release_version(repo_root, run_number=29, commit_message='feat: new screen'), ('1.1.0', 29))
+        self.assertEqual(mod.resolve_release_version(repo_root, run_number=29, commit_message='BREAKING CHANGE: new api'), ('2.0.0', 29))
 
     def test_gemini_25_list_content_blocks_parsed_cleanly(self):
         """Verify Gemini 2.5 list-of-dicts content payloads parse without Ambiguous Classification errors."""
@@ -3559,5 +3583,13 @@ class QrPasswordUpdateAndExplanationTests(TestCase):
         self.assertEqual(cls_safe_email, "Safe")
         self.assertIn("Message Meaning & Typical Use:", exp_safe_email)
         self.assertNotIn("lure", exp_safe_email.lower())
+
+        # Legitimate BharatGas OTP SMS with official Google Play Store app link must be Ham
+        cls_otp, exp_otp = analyze_sms_heuristics(
+            "Dear Customer, 482910 is your OTP for BharatGas login. "
+            "Download HelloBPCL app: https://play.google.com/store/apps/details?id=com.covalent.bpcl"
+        )
+        self.assertEqual(cls_otp, "Ham")
+        self.assertIn("Message Meaning & Typical Use:", exp_otp)
 
 

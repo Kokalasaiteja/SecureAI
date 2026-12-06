@@ -84,7 +84,8 @@ class _AppUpdateDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final versionDisplay = info['version_display']?.toString() ?? 'New Release';
+    final rawDisplay = info['version_display']?.toString().trim() ?? 'New Release';
+    final versionDisplay = rawDisplay.startsWith('v') || rawDisplay == 'New Release' ? rawDisplay : 'v$rawDisplay';
     final remoteBuild = (info['latest_build_number'] as int?) ?? 0;
     final arm64Url = info['arm64_apk_url']?.toString() ?? '';
     final universalUrl = info['universal_apk_url']?.toString() ?? '';
@@ -151,7 +152,7 @@ class _AppUpdateDialog extends StatelessWidget {
                   border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
                 ),
                 child: Text(
-                  "${AppVersionConfig.displayVersion}  ->  v$versionDisplay",
+                  "${AppVersionConfig.displayVersion}  ->  $versionDisplay",
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     color: Color(0xFF5EEAD4),

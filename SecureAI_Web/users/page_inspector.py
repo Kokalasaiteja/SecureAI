@@ -339,7 +339,7 @@ def inspect_webpage_content(
         has_pwd = any(inp['type'] == 'password' for inp in parser.inputs)
         has_payment_inp = any(
             any(k in inp['name'] or k in inp['placeholder'].lower()
-                for k in ('card', 'cvv', 'cvc', 'exp', 'routing', 'account', 'iban'))
+                for k in ('card', 'cvv', 'cvc', 'expiry', 'exp_date', 'expdate', 'routing', 'bank_account', 'account_number', 'iban'))
             for inp in parser.inputs
         )
         has_identity_inp = any(
@@ -373,21 +373,23 @@ def inspect_webpage_content(
 
         # 3. Brand Impersonation & Logo Spoofing
         has_brand_impersonation = False
-        for brand, legit_domains in KNOWN_BRAND_DOMAINS.items():
-            brand_pattern = rf'\b{re.escape(brand)}\b'
-            brand_in_title = bool(re.search(brand_pattern, parser.title, re.IGNORECASE))
-            brand_in_headings = any(bool(re.search(brand_pattern, h, re.IGNORECASE)) for h in parser.headings)
-            brand_in_imgs = any(
-                bool(re.search(brand_pattern, img['alt'] + ' ' + img['title'] + ' ' + img['src'], re.IGNORECASE))
-                for img in parser.images
-            )
+        is_official_app_marketplace = final_domain in ('play.google.com', 'apps.apple.com', 'itunes.apple.com')
+        if not is_official_app_marketplace:
+            for brand, legit_domains in KNOWN_BRAND_DOMAINS.items():
+                brand_pattern = rf'\b{re.escape(brand)}\b'
+                brand_in_title = bool(re.search(brand_pattern, parser.title, re.IGNORECASE))
+                brand_in_headings = any(bool(re.search(brand_pattern, h, re.IGNORECASE)) for h in parser.headings)
+                brand_in_imgs = any(
+                    bool(re.search(brand_pattern, img['alt'] + ' ' + img['title'] + ' ' + img['src'], re.IGNORECASE))
+                    for img in parser.images
+                )
 
-            if brand_in_title or brand_in_headings or brand_in_imgs:
-                detected_brands.append(brand.upper())
-                is_legit = any(final_domain == d or final_domain.endswith('.' + d) for d in legit_domains)
-                if not is_legit:
-                    has_brand_impersonation = True
-                    red_flags.append(f"Brand Impersonation: Displays {brand.upper()} branding on mismatched domain ({final_domain})")
+                if brand_in_title or brand_in_headings or brand_in_imgs:
+                    detected_brands.append(brand.upper())
+                    is_legit = any(final_domain == d or final_domain.endswith('.' + d) for d in legit_domains)
+                    if not is_legit:
+                        has_brand_impersonation = True
+                        red_flags.append(f"Brand Impersonation: Displays {brand.upper()} branding on mismatched domain ({final_domain})")
 
         # 4. Malware Delivery / Dangerous Downloads
         if parser.suspicious_downloads:

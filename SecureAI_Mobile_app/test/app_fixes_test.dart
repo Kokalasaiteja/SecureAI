@@ -30,14 +30,37 @@ void main() {
       );
     });
 
-    test('Higher semantic version with matching build triggers update alert', () {
+    test('Strict SemVer comparison handles patch, multi-digit patch, minor, and major releases', () {
       expect(
         AppVersionConfig.isRemoteNewer(
-          remoteVersion: '9.9.9',
+          remoteVersion: '1.0.1',
           remoteBuildNumber: AppVersionConfig.buildNumber,
         ),
         isTrue,
       );
+      expect(
+        AppVersionConfig.isRemoteNewer(
+          remoteVersion: '1.0.10',
+          remoteBuildNumber: AppVersionConfig.buildNumber,
+        ),
+        isTrue,
+      );
+      expect(
+        AppVersionConfig.isRemoteNewer(
+          remoteVersion: '1.1.0',
+          remoteBuildNumber: AppVersionConfig.buildNumber,
+        ),
+        isTrue,
+      );
+      expect(
+        AppVersionConfig.isRemoteNewer(
+          remoteVersion: '2.0.0',
+          remoteBuildNumber: AppVersionConfig.buildNumber,
+        ),
+        isTrue,
+      );
+      expect(AppVersionConfig.versionName, '1.0.0');
+      expect(AppVersionConfig.displayVersion, 'v1.0.0');
     });
   });
 }

@@ -2,6 +2,17 @@ name: Build SecureAI Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      release_type:
+        description: 'Strict SemVer release bump (auto, patch, minor, major)'
+        required: false
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - patch
+          - minor
+          - major
   push:
     paths:
       - 'SecureAI_Mobile_app/**'
@@ -39,14 +50,13 @@ jobs:
       - name: Resolve app release version metadata
         id: app_meta
         shell: bash
+        env:
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          RELEASE_TYPE: ${{ inputs.release_type || 'auto' }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message || '' }}
         run: |
           set -euo pipefail
-          APP_VER=$(grep -E '^version:' SecureAI_Mobile_app/pubspec.yaml | head -n1 | sed -E 's/^version:\s*([^+[:space:]]+).*/\1/' || echo "1.1.0")
-          if [ -z "$APP_VER" ]; then
-            APP_VER="1.1.0"
-          fi
-          echo "version_name=$APP_VER" >> "$GITHUB_OUTPUT"
-          echo "build_number=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          python scripts/update_apk_sizes.py --resolve-version >> "$GITHUB_OUTPUT"
 
       - name: Build split release APKs
         working-directory: SecureAI_Mobile_app

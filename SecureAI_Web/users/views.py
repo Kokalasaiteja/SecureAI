@@ -889,6 +889,7 @@ CRITICAL SYSTEM INSTRUCTIONS:
    - If the Link Audit indicates TIMEOUT or UNAVAILABLE, embedded link safety is unverified; evaluate the text independently without falsely assuming the links are safe.
    - Never claim an embedded link was verified safe unless the Link Audit explicitly confirms it.
 4. Determine whether the message is 'Spam' or 'Ham' (where Ham means legitimate, safe, non-spam).
+   - Legitimate transactional OTP or verification SMS messages (such as bank, LPG/BharatGas, or service login codes) that include an official app-store link (e.g., play.google.com or apps.apple.com) and do NOT ask users to enter passwords/cards on a suspicious link—and whose <system_link_data> is safe/clean—should be classified as 'Ham'.
 5. Provide a detailed, easy-to-follow multi-point explanation inside the "explanation" JSON string (using newline-separated "• Heading: detail" bullets) tailored for BOTH non-technical everyday readers AND technical reviewers, without prepending 'Ham:' or 'Spam:' to the explanation. In simple sections, avoid technical jargon (do NOT use words like 'lure', 'smishing', 'baiting', 'coercive', or 'credential harvesting'—use plain words like 'scam trick', 'fake text message', 'pressure tactic', or 'stealing your password/OTP'). Include these labeled bullets referencing the exact submitted text and links:
    • Threat Assessment: Overall risk verdict and type of message.
    • Message Meaning & Typical Use: Briefly explain what the user's input text means in simple words AND where/when people or organizations normally use this kind of message in real life.
@@ -2103,9 +2104,9 @@ def app_version_check(request):
     """
     manifest_path = os.path.join(settings.MEDIA_ROOT, 'app_version.json')
     data = {
-        'latest_version': '1.1.0',
-        'latest_build_number': 25,
-        'version_display': '1.1.0 (Build 25)',
+        'latest_version': '1.0.0',
+        'latest_build_number': 28,
+        'version_display': 'v1.0.0',
         'arm64_apk_url': request.build_absolute_uri('/media/app-arm64-v8a-release.apk'),
         'universal_apk_url': request.build_absolute_uri('/media/app-release.apk'),
         'armeabi_apk_url': request.build_absolute_uri('/media/app-armeabi-v7a-release.apk'),
@@ -2131,7 +2132,7 @@ def app_version_check(request):
                             data['latest_version'] = m.group(1)
                             if m.group(2):
                                 data['latest_build_number'] = int(m.group(2))
-                            data['version_display'] = f"{data['latest_version']} (Build {data['latest_build_number']})"
+                            data['version_display'] = f"v{data['latest_version']}"
                             break
             except Exception:
                 pass

@@ -62,6 +62,12 @@ SHORTENER_DOMAINS = (
     "buff.ly", "cutt.ly", "rb.gy", "shorturl.at", "rebrand.ly", "tiny.cc",
 )
 
+OFFICIAL_APP_STORE_DOMAINS = (
+    "play.google.com",
+    "apps.apple.com",
+    "itunes.apple.com",
+)
+
 
 def sanitize_bracketed_urls(text: str) -> str:
     """
@@ -232,6 +238,8 @@ def _check_brand_domain_mismatch(brands: List[str], domains: List[str], sender_d
         if not official or not domains_to_check:
             continue
         for dom in domains_to_check:
+            if any(dom == store or dom.endswith(f".{store}") for store in OFFICIAL_APP_STORE_DOMAINS):
+                continue
             if not any(dom == off or dom.endswith(f".{off}") for off in official):
                 mismatches.append(f"Claims '{brand}' while using '{dom}' (official: {', '.join(official)})")
                 break
@@ -525,10 +533,23 @@ def analyze_sms_heuristics(sms_text: str, audit_batch=None) -> Tuple[str, str]:
         tech_notes.append(f"Page DOM alerts: {'; '.join(audit_info['page_flags'][:2])}")
 
     # 1. Utility / Gas / LPG / KYC / Telecom / Government Traps
-    utility_hits = _find_matched_phrases(text_lower, (
-        'lpg', 'bpcl', 'gas', 'subsidy', 'electricity', 'power cut',
-        'disconnect', 'kyc', 'pan card', 'aadhaar', 'sim', 'deactivated', 'b2c',
+    # Only flag utility/gas mentions when paired with scam pressure/KYC/subsidy triggers or a non-official non-app-store link
+    utility_scam_hits = _find_matched_phrases(text_lower, (
+        'subsidy', 'power cut', 'disconnect', 'kyc', 'pan card', 'aadhaar', 'deactivated', 'b2c',
     ))
+    has_non_store_suspicious_link = any(
+        not any(d == store or d.endswith(f".{store}") for store in OFFICIAL_APP_STORE_DOMAINS)
+        and not any(d == off or d.endswith(f".{off}") for b in brands for off in BRAND_OFFICIAL_DOMAINS.get(b, ()))
+        for d in domains
+    )
+    is_benign_otp = bool(
+        re.search(r'\b(otp|one[- ]time password|verification code)\b', text_lower)
+        and not utility_scam_hits
+        and not any(k in text_lower for k in ('suspended', 'blocked', 'expire', 'last chance', 'claim your', 'won'))
+    )
+    utility_hits = utility_scam_hits if not is_benign_otp else []
+    if not is_benign_otp and has_non_store_suspicious_link and not utility_hits:
+        utility_hits = _find_matched_phrases(text_lower, ('lpg', 'bpcl', 'gas', 'electricity', 'sim'))
     if utility_hits:
         brand_ref = ", ".join(brands) if brands else "a gas, utility, or KYC service"
         red_flags.append(
