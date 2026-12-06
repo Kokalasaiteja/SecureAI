@@ -3502,4 +3502,62 @@ class QrPasswordUpdateAndExplanationTests(TestCase):
         self.assertGreaterEqual(int(data['latest_build_number']), 25)
         self.assertIn('arm64_apk_url', data)
 
+    def test_gemini_25_list_content_blocks_parsed_cleanly(self):
+        """Verify Gemini 2.5 list-of-dicts content payloads parse without Ambiguous Classification errors."""
+        email_blocks = [
+            {
+                'type': 'text',
+                'text': (
+                    "Phishing\n\n"
+                    "• Threat Assessment: High-risk credential scam email.\n"
+                    "• Message Meaning & Typical Use: Warns that your account will lock in 24 hours; attackers copy bank/email alerts.\n"
+                    "• What This Means (Simple Explanation): The sender is pretending to be your service provider so you panic and enter your password.\n"
+                    "• Technical Forensic Details: No verified link domain present.\n"
+                    "• Recommended Action: Delete the email and visit the official website directly."
+                ),
+                'extras': {'signature': 'EqMBCqAB...'},
+            }
+        ]
+        with patch('users.views.audit_all_urls', return_value=URLAuditBatchResult(
+            has_links=False, total_detected_links=0, scanned_links_count=0,
+            omitted_links_count=0, url_audit_timeout=False, threat_intel_checked=False,
+            is_unsafe=False, first_unsafe_url=None, first_unsafe_reason=None,
+            summary="No links detected.", url_audits=[]
+        )):
+            with patch('users.views.get_google_llm') as mock_llm_fn:
+                mock_msg = MagicMock()
+                mock_msg.content = email_blocks
+                mock_llm = MagicMock(return_value=mock_msg)
+                mock_llm.invoke.return_value = mock_msg
+                mock_llm_fn.return_value = mock_llm
+
+                resp = self.client.post('/email-phishing/', {
+                    'email_text': 'Your account will be locked in 24 hours. Click here to verify.'
+                }, HTTP_ACCEPT='application/json')
+
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data['success'])
+        self.assertEqual(data['result'], 'Phishing')
+        self.assertIn("Message Meaning & Typical Use:", data['explanation'])
+        self.assertNotIn("'extras'", data['explanation'])
+
+    def test_sms_and_email_simple_language_and_message_meaning_present(self):
+        from users.content_analyzer import analyze_sms_heuristics, analyze_email_heuristics
+
+        cls_ham, exp_ham = analyze_sms_heuristics("Hey, are we still meeting at 5 PM for coffee?")
+        self.assertEqual(cls_ham, "Ham")
+        self.assertIn("Message Meaning & Typical Use:", exp_ham)
+        self.assertNotIn("lure", exp_ham.lower())
+
+        cls_spam, exp_spam = analyze_sms_heuristics("Congratulations! You won a free gift! Click here immediately.")
+        self.assertEqual(cls_spam, "Spam")
+        self.assertIn("Message Meaning & Typical Use:", exp_spam)
+        self.assertNotIn("lure", exp_spam.lower())
+
+        cls_safe_email, exp_safe_email = analyze_email_heuristics("Hi team, let's reschedule our sync to 3 PM tomorrow.")
+        self.assertEqual(cls_safe_email, "Safe")
+        self.assertIn("Message Meaning & Typical Use:", exp_safe_email)
+        self.assertNotIn("lure", exp_safe_email.lower())
+
 

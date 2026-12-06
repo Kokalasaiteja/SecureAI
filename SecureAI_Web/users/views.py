@@ -889,22 +889,57 @@ CRITICAL SYSTEM INSTRUCTIONS:
    - If the Link Audit indicates TIMEOUT or UNAVAILABLE, embedded link safety is unverified; evaluate the text independently without falsely assuming the links are safe.
    - Never claim an embedded link was verified safe unless the Link Audit explicitly confirms it.
 4. Determine whether the message is 'Spam' or 'Ham' (where Ham means legitimate, safe, non-spam).
-5. Provide a detailed, easy-to-follow multi-point explanation inside the "explanation" JSON string (using newline-separated "• Heading: detail" bullets) tailored for BOTH non-technical everyday readers AND technical reviewers, without prepending 'Ham:' or 'Spam:' to the explanation. Include these labeled bullets referencing specific text, entities, and links from the SMS:
-   • Threat Assessment: Overall risk verdict and attack category (or why it is safe).
-   • What This Means (Simple Explanation): Plain, everyday explanation of what the sender is attempting and what happens if a user acts on it (or why it is harmless).
-   • Content & Language Analysis: Specific phrases, brand claims, phone numbers, urgent demands, or requests found inside this SMS.
+5. Provide a detailed, easy-to-follow multi-point explanation inside the "explanation" JSON string (using newline-separated "• Heading: detail" bullets) tailored for BOTH non-technical everyday readers AND technical reviewers, without prepending 'Ham:' or 'Spam:' to the explanation. In simple sections, avoid technical jargon (do NOT use words like 'lure', 'smishing', 'baiting', 'coercive', or 'credential harvesting'—use plain words like 'scam trick', 'fake text message', 'pressure tactic', or 'stealing your password/OTP'). Include these labeled bullets referencing the exact submitted text and links:
+   • Threat Assessment: Overall risk verdict and type of message.
+   • Message Meaning & Typical Use: Briefly explain what the user's input text means in simple words AND where/when people or organizations normally use this kind of message in real life.
+   • What This Means (Simple Explanation): Plain, everyday explanation of why this message is safe or dangerous and what happens if a reader acts on it.
+   • Content & Language Analysis: Specific phrases, brand claims, phone numbers, urgent demands, or normal conversational wording found in this SMS.
    • Technical Forensic Details: Link/domain authenticity, URL shorteners, HTTPS/TLS certificate status, redirects, or webpage form findings from <system_link_data> (or confirm none present).
    • Recommended Action: Clear practical next steps for the user.
 6. Do not flag dates occurring on or before {now_str} as future dates.
 7. Respond ONLY with a valid JSON object with exactly these two keys:
 {{
   "classification": "Spam" or "Ham",
-  "explanation": "• Threat Assessment: ...\n• What This Means (Simple Explanation): ...\n• Content & Language Analysis: ...\n• Technical Forensic Details: ...\n• Recommended Action: ..."
+  "explanation": "• Threat Assessment: ...\n• Message Meaning & Typical Use: ...\n• What This Means (Simple Explanation): ...\n• Content & Language Analysis: ...\n• Technical Forensic Details: ...\n• Recommended Action: ..."
 }}
 Do NOT include markdown formatting, code fences, or any other surrounding text. Return ONLY the JSON object.
 """
     )
     return prompt | get_google_llm()
+
+
+def extract_llm_text(raw_response) -> str:
+    """
+    Safely extracts plain text from LangChain/Gemini responses, including
+    Gemini 2.5 list-of-blocks content payloads such as
+    [{'type': 'text', 'text': '...', 'extras': {...}}].
+    """
+    if raw_response is None:
+        return ""
+    content = raw_response.content if hasattr(raw_response, "content") else raw_response
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, dict):
+        if isinstance(content.get("text"), str):
+            return content["text"]
+        return str(content)
+    if isinstance(content, list):
+        chunks = []
+        for item in content:
+            if isinstance(item, str):
+                chunks.append(item)
+            elif isinstance(item, dict):
+                if item.get("type") == "thinking":
+                    continue
+                txt = item.get("text")
+                if isinstance(txt, str) and txt:
+                    chunks.append(txt)
+            elif hasattr(item, "text") and isinstance(item.text, str):
+                chunks.append(item.text)
+        return "\n".join(chunks).strip()
+    return str(content)
 
 
 def clean_spam_explanation(explanation_text: str) -> str:
@@ -1091,12 +1126,13 @@ def detect_spam(request):
                     now_str = timezone.now().strftime('%B %d, %Y')
                     serialized_sms = serialize_untrusted_input(message, tag_name="untrusted_sms_message")
 
-                    response = chain.invoke({
+                    raw_llm_msg = chain.invoke({
                         "sms_payload": serialized_sms,
                         "sms": serialized_sms,
                         "link_evidence": evidence_block,
                         "now_str": now_str,
-                    }).content
+                    })
+                    response = extract_llm_text(raw_llm_msg)
                     cls, exp, parse_err = parse_spam_response(response)
                     if cls in ('Spam', 'Ham'):
                         result = cls
@@ -1470,10 +1506,10 @@ def classify_url_with_langchain(url):
     Technical Details: Domain, protocol (HTTP/HTTPS), and any suspicious URL patterns or deception signals.
     """
     prompt = PromptTemplate.from_template(template)
-    chain = prompt | llm | StrOutputParser()
+    chain = prompt | llm
 
-    result = chain.invoke({"url": url})
-    return result
+    raw_result = chain.invoke({"url": url})
+    return extract_llm_text(raw_result)
 
 # 📌 Main QR scan view
 @csrf_exempt
@@ -1726,10 +1762,11 @@ CRITICAL SECURITY INSTRUCTIONS:
    - If the Link Audit indicates TIMEOUT or UNAVAILABLE, embedded link safety is unverified; evaluate the text independently without falsely assuming the links are safe.
    - Never claim an embedded link was verified safe unless the Link Audit explicitly confirms it.
 4. First, reply with exactly 'Phishing', 'Suspicious', or 'Safe' on the first line.
-5. Then, provide a detailed bulleted explanation (using newline-separated "• Heading: detail" points) written clearly for BOTH non-technical everyday readers AND technical security analysts, referencing concrete phrases, sender details, claims, and links from the email:
-   • Threat Assessment: Overall risk classification and attack pattern (or why it is legitimate).
+5. Then, provide a detailed bulleted explanation (using newline-separated "• Heading: detail" points) written clearly for BOTH non-technical everyday readers AND technical security analysts, referencing concrete phrases, sender details, claims, and links from the email. In simple sections, avoid confusing technical jargon (do NOT use words like 'lure', 'smishing', 'baiting', 'coercive', or 'credential harvesting'—use plain words like 'scam trick', 'fake offer', 'pressure tactic', or 'stealing passwords/details'):
+   • Threat Assessment: Overall risk classification and email type.
+   • Message Meaning & Typical Use: Briefly explain what the pasted email text actually means in simple words AND where/when people or companies normally use this kind of email in real life.
    • What This Means (Simple Explanation): Everyday plain-language explanation of what this email is trying to do and why it is risky or safe.
-   • Content & Language Analysis: Specific deceptive wording, urgency cues, financial/credential requests, or benign indicators quoted from this email.
+   • Content & Language Analysis: Specific deceptive wording, urgency cues, financial/login requests, or normal harmless wording quoted from this email.
    • Technical Forensic Details: Sender domain vs claimed brand alignment, link domains, HTTPS/SSL certificate verification, redirects, or live DOM form findings from <system_link_evidence>.
    • Recommended Action: Clear step-by-step guidance for the recipient."""
                     )
@@ -1740,15 +1777,7 @@ CRITICAL SECURITY INSTRUCTIONS:
                         "current_date": current_date_str,
                         "current_iso_date": current_iso_date,
                     })
-                    if hasattr(raw_response, 'content'):
-                        content = raw_response.content
-                        response = content if isinstance(content, str) else str(content if content is not None else '')
-                    elif isinstance(raw_response, str):
-                        response = raw_response
-                    elif raw_response is None:
-                        response = ""
-                    else:
-                        response = str(raw_response or '')
+                    response = extract_llm_text(raw_response)
                     
                     response_clean = response.strip() if response else ""
                     if not response_clean:
@@ -1768,7 +1797,7 @@ CRITICAL SECURITY INSTRUCTIONS:
                             explanation = "No detailed explanation provided."
 
                     # SEC-REV-04: Exact normalized whitelist validation
-                    clean_cls = classification.strip().lower() if classification else ""
+                    clean_cls = classification.strip().lower().strip('.:,;!*#') if classification else ""
                     if clean_cls == "phishing":
                         result = "Phishing"
                         is_phishing = True
