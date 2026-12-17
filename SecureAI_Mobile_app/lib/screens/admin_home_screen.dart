@@ -16,6 +16,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
   @override
   void initState() {
     super.initState();
+    ApiService.startSessionEventListener();
     // Warm up the admin user list in cache as soon as admin lands on Home
     ApiService.prefetchAdminUsers();
   }

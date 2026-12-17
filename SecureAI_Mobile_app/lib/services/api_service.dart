@@ -26,6 +26,99 @@ class ApiService {
   // Global Notifier for Cloud Server Wake Status
   static final ValueNotifier<ServerWakeStatus> serverWakeNotifier = ValueNotifier(const ServerWakeStatus());
 
+  // Cross-device force-logout SSE listener state & callback
+  static void Function(String message)? onForceLogout;
+  static bool _sseRunning = false;
+  static bool _sseStopRequested = false;
+  static http.Client? _sseClient;
+
+  static void startSessionEventListener() {
+    if (!isLoggedIn || _sseRunning) return;
+    _sseStopRequested = false;
+    _sseRunning = true;
+    unawaited(_runSessionEventLoop());
+  }
+
+  static void stopSessionEventListener() {
+    _sseStopRequested = true;
+    _sseRunning = false;
+    try {
+      _sseClient?.close();
+    } catch (_) {}
+    _sseClient = null;
+  }
+
+  static Future<void> _runSessionEventLoop() async {
+    try {
+      while (!_sseStopRequested && isLoggedIn) {
+        final client = http.Client();
+        _sseClient = client;
+        bool triggeredForceLogout = false;
+        try {
+          final uri = Uri.parse('$_activeBaseUrl/auth/session-events/');
+          final req = http.Request('GET', uri);
+          req.followRedirects = false;
+          req.headers.addAll(_getHeaders(extraHeaders: {
+            'Accept': 'text/event-stream',
+            'Cache-Control': 'no-cache',
+          }));
+
+          final streamed = await client.send(req).timeout(const Duration(seconds: 30));
+          if (_sseStopRequested || !isLoggedIn) break;
+
+          if (streamed.statusCode == 401 || streamed.statusCode == 403 || streamed.statusCode == 302) {
+            triggeredForceLogout = true;
+          } else if (streamed.statusCode == 200) {
+            String currentEvent = '';
+            await for (final line in streamed.stream.transform(utf8.decoder).transform(const LineSplitter())) {
+              if (_sseStopRequested || !isLoggedIn) break;
+              if (line.startsWith('event:')) {
+                currentEvent = line.substring(6).trim();
+                if (currentEvent == 'force-logout') {
+                  triggeredForceLogout = true;
+                  break;
+                }
+              } else if (line.startsWith('data:')) {
+                final payload = line.substring(5).trim();
+                if (currentEvent == 'force-logout' || payload.contains('"force-logout"')) {
+                  triggeredForceLogout = true;
+                  break;
+                }
+              } else if (line.isEmpty) {
+                currentEvent = '';
+              }
+            }
+          } else {
+            await Future.delayed(const Duration(seconds: 4));
+          }
+        } catch (_) {
+          if (!_sseStopRequested && isLoggedIn) {
+            await Future.delayed(const Duration(seconds: 4));
+          }
+        } finally {
+          try {
+            client.close();
+          } catch (_) {}
+          if (_sseClient == client) _sseClient = null;
+        }
+
+        if (triggeredForceLogout && !_sseStopRequested) {
+          _sseStopRequested = true;
+          _sseRunning = false;
+          await clearLocalSession();
+          onForceLogout?.call('Logged out from another device.');
+          return;
+        }
+
+        if (!_sseStopRequested && isLoggedIn) {
+          await Future.delayed(const Duration(milliseconds: 250));
+        }
+      }
+    } finally {
+      _sseRunning = false;
+    }
+  }
+
   static String getAvatarFallbackUrl(String name, {String background = '6366F1', int size = 128}) {
     final safeName = Uri.encodeComponent(name.trim().isEmpty ? 'User' : name.trim());
     return 'https://ui-avatars.com/api/?name=$safeName&background=$background&color=fff&size=$size&bold=true&format=png';
@@ -80,37 +173,53 @@ class ApiService {
 
     // Proactively fetch and cache from user-homepage if session exists
     if (isLoggedIn || _currentUser != null) {
-      try {
-        final uri = Uri.parse('$_activeBaseUrl/user-homepage/');
-        final res = await http.get(
-          uri,
-          headers: _getHeaders(extraHeaders: {'Accept': 'application/json'}),
-        ).timeout(const Duration(seconds: 4));
+      for (int attempt = 0; attempt < 2; attempt++) {
+        try {
+          final uri = Uri.parse('$_activeBaseUrl/user-homepage/');
+          final res = await http.get(
+            uri,
+            headers: _getHeaders(extraHeaders: {'Accept': 'application/json'}),
+          ).timeout(const Duration(seconds: 4));
+          _extractCookies(res);
 
-        if (res.statusCode == 200) {
-          try {
-            final json = jsonDecode(res.body);
-            if (json is Map && json['user_image'] != null && json['user_image'].toString().isNotEmpty) {
-              String img = json['user_image'].toString();
+          if (res.statusCode == 401 ||
+              res.statusCode == 302 ||
+              (res.statusCode == 200 && res.body.contains('User Login') && !res.body.contains('user-logout'))) {
+            if (attempt == 0 && await _reloginIfNeeded()) {
+              continue;
+            }
+            await clearLocalSession();
+            return null;
+          }
+
+          if (res.statusCode == 200) {
+            try {
+              final json = jsonDecode(res.body);
+              if (json is Map && json['user_image'] != null && json['user_image'].toString().isNotEmpty) {
+                String img = json['user_image'].toString();
+                if (!img.startsWith('http') && !img.startsWith('data:image')) {
+                  img = '$_activeBaseUrl$img';
+                }
+                await prefs.setString('user_image_url', img);
+                return img;
+              }
+            } catch (_) {}
+
+            final match = RegExp(r'<img[^>]+src="([^"]+)"').firstMatch(res.body);
+            if (match != null) {
+              String img = match.group(1)!;
               if (!img.startsWith('http') && !img.startsWith('data:image')) {
                 img = '$_activeBaseUrl$img';
               }
               await prefs.setString('user_image_url', img);
               return img;
             }
-          } catch (_) {}
-
-          final match = RegExp(r'<img[^>]+src="([^"]+)"').firstMatch(res.body);
-          if (match != null) {
-            String img = match.group(1)!;
-            if (!img.startsWith('http') && !img.startsWith('data:image')) {
-              img = '$_activeBaseUrl$img';
-            }
-            await prefs.setString('user_image_url', img);
-            return img;
           }
+          break;
+        } catch (_) {
+          break;
         }
-      } catch (_) {}
+      }
     }
     return null;
   }
@@ -315,6 +424,7 @@ class ApiService {
                 await prefs.setString('user_image_url', imgUrl);
               }
 
+              startSessionEventListener();
               return {'success': true, 'message': data['message'] ?? 'Login successful!'};
             } else {
               return {
@@ -386,6 +496,10 @@ class ApiService {
       if (u != null && p != null && u.isNotEmpty && p.isNotEmpty) {
         final res = (u == 'admin') ? await adminLogin(u, p) : await userLogin(u, p);
         if (res['success'] == true) return true;
+        final code = res['statusCode'];
+        if (code == 401 || code == 403) {
+          await clearLocalSession();
+        }
       }
 
 
@@ -495,6 +609,7 @@ class ApiService {
               await prefs.setString('current_user', name);
               // Start prefetching admin user list in background immediately upon login
               prefetchAdminUsers();
+              startSessionEventListener();
               return {'success': true, 'message': data['message'] ?? 'Admin login successful!'};
             } else {
               return {'success': false, 'message': data['message'] ?? 'Invalid admin credentials.'};
@@ -539,11 +654,8 @@ class ApiService {
     return {'success': false, 'message': 'Connection timed out. Please try again.'};
   }
 
-  static Future<void> logout() async {
-    try {
-      final uri = Uri.parse('$_activeBaseUrl/user-logout/');
-      await http.get(uri, headers: _getHeaders());
-    } catch (_) {}
+  static Future<void> clearLocalSession({bool keepSavedCredentials = false}) async {
+    stopSessionEventListener();
     _cookies.clear();
     _csrfToken = null;
     _currentUser = null;
@@ -553,9 +665,109 @@ class ApiService {
     await prefs.remove('session_cookie');
     await prefs.remove('csrf_token');
     await prefs.remove('current_user');
-    await prefs.remove('auth_username');
-    await prefs.remove('auth_password');
     await prefs.remove('user_image_url');
+    if (!keepSavedCredentials) {
+      await prefs.remove('auth_username');
+      await prefs.remove('auth_password');
+    }
+  }
+
+  static bool _isSessionExpiredResponse(http.Response response, String expectedPageMarker) {
+    if (response.statusCode == 401 || response.statusCode == 302) return true;
+    if (response.statusCode == 200 &&
+        response.body.contains("User Login") &&
+        !response.body.contains(expectedPageMarker)) {
+      return true;
+    }
+    return false;
+  }
+
+  static Future<Map<String, dynamic>> _handleSessionExpired() async {
+    await clearLocalSession();
+    return {
+      'success': false,
+      'statusCode': 401,
+      'sessionExpired': true,
+      'message': 'Session expired. Please log in again.',
+    };
+  }
+
+  /// Verifies that the persisted Django session is still active on the backend.
+  /// If expired (401/302), attempts silent refresh with stored credentials and clears
+  /// the stale local session if re-authentication fails so expired accounts log out cleanly.
+  static Future<bool> validateOrRefreshSession() async {
+    if (!isLoggedIn) return false;
+    final uri = Uri.parse('$_activeBaseUrl/user-homepage/');
+    for (int attempt = 0; attempt < 2; attempt++) {
+      try {
+        final client = http.Client();
+        final req = http.Request('GET', uri);
+        req.followRedirects = false;
+        req.headers.addAll(_getHeaders(extraHeaders: {'Accept': 'application/json'}));
+        final streamed = await client.send(req).timeout(const Duration(seconds: 6));
+        final res = await http.Response.fromStream(streamed);
+        _extractCookies(res);
+
+        if (res.statusCode == 200) {
+          try {
+            final data = jsonDecode(res.body);
+            if (data is Map && data['success'] == true) {
+              final prefs = await SharedPreferences.getInstance();
+              if (data['user_name'] != null && data['user_name'].toString().isNotEmpty) {
+                _currentUser = data['user_name'].toString();
+                await prefs.setString('current_user', _currentUser!);
+              }
+              if (data['user_image'] != null && data['user_image'].toString().isNotEmpty) {
+                String img = data['user_image'].toString();
+                if (!img.startsWith('http') && !img.startsWith('data:image')) {
+                  img = '$_activeBaseUrl$img';
+                }
+                await prefs.setString('user_image_url', img);
+              }
+              startSessionEventListener();
+              return true;
+            }
+          } catch (_) {}
+          if (res.body.contains('User Login') && !res.body.contains('user-logout')) {
+            if (attempt == 0 && await _reloginIfNeeded()) {
+              continue;
+            }
+            await clearLocalSession();
+            return false;
+          }
+          startSessionEventListener();
+          return true;
+        }
+
+        if (res.statusCode == 401 || res.statusCode == 403 || res.statusCode == 302) {
+          if (attempt == 0 && await _reloginIfNeeded()) {
+            continue;
+          }
+          await clearLocalSession();
+          return false;
+        }
+
+        // Preserve local session if Render is merely asleep/restarting cleanly
+        if (isLoggedIn) startSessionEventListener();
+        return isLoggedIn;
+      } catch (_) {
+        if (isLoggedIn) startSessionEventListener();
+        return isLoggedIn;
+      }
+    }
+    return isLoggedIn;
+  }
+
+  static Future<void> logout() async {
+    stopSessionEventListener();
+    try {
+      final uri = Uri.parse('$_activeBaseUrl/user-logout/');
+      await http.get(
+        uri,
+        headers: _getHeaders(extraHeaders: {'Accept': 'application/json'}),
+      ).timeout(const Duration(seconds: 6));
+    } catch (_) {}
+    await clearLocalSession();
   }
 
   // --- AI ANALYSIS APIs ---
@@ -585,14 +797,13 @@ class ApiService {
 
         _extractCookies(response);
 
-        if (response.statusCode == 302 ||
-            (response.statusCode == 200 && response.body.contains("User Login") && !response.body.contains("SMS Spam Detector"))) {
-          final relogged = await _reloginIfNeeded();
-          if (relogged && attempt == 0) {
+        if (_isSessionExpiredResponse(response, "SMS Spam Detector")) {
+          final relogged = (attempt == 0) ? await _reloginIfNeeded() : false;
+          if (relogged) {
             await _ensureCsrfToken('/detect_spam/', true);
             continue;
           }
-          return {'success': false, 'statusCode': 302, 'message': 'Session expired. Please log in again.'};
+          return await _handleSessionExpired();
         }
 
         if (response.statusCode == 403) {
@@ -707,14 +918,13 @@ class ApiService {
 
         _extractCookies(response);
 
-        if (response.statusCode == 302 ||
-            (response.statusCode == 200 && response.body.contains("User Login") && !response.body.contains("Predict User Behavior Anomaly"))) {
-          final relogged = await _reloginIfNeeded();
-          if (relogged && attempt == 0) {
+        if (_isSessionExpiredResponse(response, "Predict User Behavior Anomaly")) {
+          final relogged = (attempt == 0) ? await _reloginIfNeeded() : false;
+          if (relogged) {
             await _ensureCsrfToken('/predict-anomaly/', true);
             continue;
           }
-          return {'success': false, 'statusCode': 302, 'message': 'Session expired. Please log in again.'};
+          return await _handleSessionExpired();
         }
 
         if (response.statusCode == 403) {
@@ -795,14 +1005,13 @@ class ApiService {
 
         _extractCookies(response);
 
-        if (response.statusCode == 302 ||
-            (response.statusCode == 200 && response.body.contains("User Login") && !response.body.contains("Password Strength"))) {
-          final relogged = await _reloginIfNeeded();
-          if (relogged && attempt == 0) {
+        if (_isSessionExpiredResponse(response, "Password Strength")) {
+          final relogged = (attempt == 0) ? await _reloginIfNeeded() : false;
+          if (relogged) {
             await _ensureCsrfToken('/password-analyzer/', true);
             continue;
           }
-          return {'success': false, 'statusCode': 302, 'message': 'Session expired. Please log in again.'};
+          return await _handleSessionExpired();
         }
 
         if (response.statusCode == 403) {
@@ -919,14 +1128,13 @@ class ApiService {
 
         _extractCookies(response);
 
-        if (response.statusCode == 302 ||
-            (response.statusCode == 200 && response.body.contains("User Login") && !response.body.contains("Email Phishing"))) {
-          final relogged = await _reloginIfNeeded();
-          if (relogged && attempt == 0) {
+        if (_isSessionExpiredResponse(response, "Email Phishing")) {
+          final relogged = (attempt == 0) ? await _reloginIfNeeded() : false;
+          if (relogged) {
             await _ensureCsrfToken('/email-phishing/', true);
             continue;
           }
-          return {'success': false, 'statusCode': 302, 'message': 'Session expired. Please log in again.'};
+          return await _handleSessionExpired();
         }
 
         if (response.statusCode == 403) {
@@ -1054,11 +1262,13 @@ class ApiService {
         final response = await http.Response.fromStream(streamed);
         _extractCookies(response);
 
-        if (response.statusCode == 302 ||
-            (response.statusCode == 200 && response.body.contains("User Login") && !response.body.contains("QR Code"))) {
-          final relogged = await _reloginIfNeeded();
-          if (relogged && attempt == 0) continue;
-          return {'success': false, 'statusCode': 302, 'message': 'Session expired. Please log in again.'};
+        if (_isSessionExpiredResponse(response, "QR Code")) {
+          final relogged = (attempt == 0) ? await _reloginIfNeeded() : false;
+          if (relogged) {
+            await _ensureCsrfToken('/scan-qr/', true);
+            continue;
+          }
+          return await _handleSessionExpired();
         }
 
         if (response.statusCode == 403) {
@@ -1163,11 +1373,10 @@ class ApiService {
         );
         _extractCookies(response);
 
-        if (response.statusCode == 302 ||
-            (response.statusCode == 200 && response.body.contains("User Login") && !response.body.contains("Behavior Anomaly Detection"))) {
-          final relogged = await _reloginIfNeeded();
-          if (relogged && attempt == 0) continue;
-          return {'success': false, 'statusCode': 302, 'message': 'Session expired. Please log in again.'};
+        if (_isSessionExpiredResponse(response, "Behavior Anomaly Detection")) {
+          final relogged = (attempt == 0) ? await _reloginIfNeeded() : false;
+          if (relogged) continue;
+          return await _handleSessionExpired();
         }
 
         if (response.statusCode == 403) {
@@ -1658,39 +1867,125 @@ class ApiService {
     }
   }
 
-  /// Checks whether a newer APK release has been published on the backend.
-  static Future<Map<String, dynamic>> checkAppUpdate() async {
-    try {
-      final uri = Uri.parse('$_activeBaseUrl/app-version/');
-      final response = await http.get(
-        uri,
-        headers: {'Accept': 'application/json'},
-      ).timeout(const Duration(seconds: 6));
+  static const String _githubVersionManifestUrl =
+      'https://raw.githubusercontent.com/Kokalasaiteja/SecureAI/main/SecureAI_Web/media/app_version.json';
+  static const String _githubMediaBaseUrl =
+      'https://github.com/Kokalasaiteja/SecureAI/raw/main/SecureAI_Web/media';
 
-      if (response.statusCode == 200) {
-        final json = jsonDecode(response.body);
-        if (json is Map && json['success'] == true) {
-          final remoteVersion = json['latest_version']?.toString().trim() ?? AppVersionConfig.versionName;
-          final remoteBuild = int.tryParse(json['latest_build_number']?.toString() ?? '0') ?? 0;
-          final hasUpdate = AppVersionConfig.isRemoteNewer(
-            remoteVersion: remoteVersion,
-            remoteBuildNumber: remoteBuild,
-          );
-          return {
-            'success': true,
-            'has_update': hasUpdate,
-            'latest_version': remoteVersion,
-            'latest_build_number': remoteBuild,
-            'version_display': json['version_display']?.toString() ?? 'v$remoteVersion',
-            'arm64_apk_url': json['arm64_apk_url']?.toString() ?? '$_activeBaseUrl/media/app-arm64-v8a-release.apk',
-            'universal_apk_url': json['universal_apk_url']?.toString() ?? '$_activeBaseUrl/media/app-release.apk',
-            'arm64_size': json['arm64_size']?.toString() ?? '',
-            'universal_size': json['universal_size']?.toString() ?? '',
-            'release_notes': json['release_notes']?.toString() ?? '',
-          };
+  static Map<String, dynamic>? _parseAppVersionPayload(
+    String body, {
+    required bool isGithubManifest,
+  }) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is! Map) return null;
+      if (!isGithubManifest && decoded['success'] != true) return null;
+
+      final remoteVersion = decoded['latest_version']?.toString().trim() ?? '';
+      final remoteBuild = int.tryParse(decoded['latest_build_number']?.toString() ?? '0') ?? 0;
+      if (remoteVersion.isEmpty && remoteBuild <= 0) return null;
+
+      final effectiveVersion = remoteVersion.isNotEmpty ? remoteVersion : AppVersionConfig.versionName;
+      final defaultBase = isGithubManifest ? _githubMediaBaseUrl : '$_activeBaseUrl/media';
+      final rawArm64 = decoded['arm64_apk_url']?.toString().trim() ?? '';
+      final rawUniversal = decoded['universal_apk_url']?.toString().trim() ?? '';
+      final rawArmeabi = decoded['armeabi_apk_url']?.toString().trim() ?? '';
+
+      return {
+        'version': effectiveVersion,
+        'build': remoteBuild,
+        'version_display': decoded['version_display']?.toString() ?? 'v$effectiveVersion',
+        'arm64_apk_url': isGithubManifest
+            ? '$_githubMediaBaseUrl/app-arm64-v8a-release.apk'
+            : (rawArm64.isNotEmpty ? rawArm64 : '$defaultBase/app-arm64-v8a-release.apk'),
+        'universal_apk_url': isGithubManifest
+            ? '$_githubMediaBaseUrl/app-release.apk'
+            : (rawUniversal.isNotEmpty ? rawUniversal : '$defaultBase/app-release.apk'),
+        'armeabi_apk_url': isGithubManifest
+            ? '$_githubMediaBaseUrl/app-armeabi-v7a-release.apk'
+            : (rawArmeabi.isNotEmpty ? rawArmeabi : '$defaultBase/app-armeabi-v7a-release.apk'),
+        'arm64_size': decoded['arm64_size']?.toString() ?? '',
+        'universal_size': decoded['universal_size']?.toString() ?? '',
+        'release_notes': decoded['release_notes']?.toString() ?? '',
+        'source': isGithubManifest ? 'github' : 'render',
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static int _compareRemoteCandidates(Map<String, dynamic> a, Map<String, dynamic> b) {
+    final aParts = AppVersionConfig.parseVersionParts(a['version']?.toString() ?? '0.0.0');
+    final bParts = AppVersionConfig.parseVersionParts(b['version']?.toString() ?? '0.0.0');
+    final len = aParts.length > bParts.length ? aParts.length : bParts.length;
+    for (int i = 0; i < len; i++) {
+      final av = i < aParts.length ? aParts[i] : 0;
+      final bv = i < bParts.length ? bParts[i] : 0;
+      if (av != bv) return av.compareTo(bv);
+    }
+    final ab = (a['build'] as int?) ?? 0;
+    final bb = (b['build'] as int?) ?? 0;
+    return ab.compareTo(bb);
+  }
+
+  /// Checks both the Render backend and GitHub raw manifest concurrently so new mobile
+  /// pushes are detected immediately even if Render is cold-starting or still redeploying.
+  static Future<Map<String, dynamic>> checkAppUpdate() async {
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    final noCacheHeaders = {
+      'Accept': 'application/json',
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      'Pragma': 'no-cache',
+    };
+
+    Future<Map<String, dynamic>?> fetchManifest(Uri uri, {required bool isGithub}) async {
+      try {
+        final response = await http.get(uri, headers: noCacheHeaders).timeout(const Duration(seconds: 8));
+        if (response.statusCode == 200) {
+          return _parseAppVersionPayload(response.body, isGithubManifest: isGithub);
         }
-      }
-    } catch (_) {}
-    return {'success': false, 'has_update': false};
+      } catch (_) {}
+      return null;
+    }
+
+    final results = await Future.wait([
+      fetchManifest(Uri.parse('$_activeBaseUrl/app-version/?t=$ts'), isGithub: false),
+      fetchManifest(Uri.parse('$_githubVersionManifestUrl?t=$ts'), isGithub: true),
+    ]);
+
+    final renderManifest = results[0];
+    final githubManifest = results[1];
+    Map<String, dynamic>? chosen;
+    if (renderManifest != null && githubManifest != null) {
+      final cmp = _compareRemoteCandidates(githubManifest, renderManifest);
+      chosen = cmp > 0 ? githubManifest : renderManifest;
+    } else {
+      chosen = renderManifest ?? githubManifest;
+    }
+
+    if (chosen == null) {
+      return {'success': false, 'has_update': false};
+    }
+
+    final remoteVersion = chosen['version']?.toString() ?? AppVersionConfig.versionName;
+    final remoteBuild = (chosen['build'] as int?) ?? 0;
+    final hasUpdate = AppVersionConfig.isRemoteNewer(
+      remoteVersion: remoteVersion,
+      remoteBuildNumber: remoteBuild,
+    );
+
+    return {
+      'success': true,
+      'has_update': hasUpdate,
+      'latest_version': remoteVersion,
+      'latest_build_number': remoteBuild,
+      'version_display': chosen['version_display']?.toString() ?? 'v$remoteVersion',
+      'arm64_apk_url': chosen['arm64_apk_url']?.toString() ?? '$_activeBaseUrl/media/app-arm64-v8a-release.apk',
+      'universal_apk_url': chosen['universal_apk_url']?.toString() ?? '$_activeBaseUrl/media/app-release.apk',
+      'armeabi_apk_url': chosen['armeabi_apk_url']?.toString() ?? '$_activeBaseUrl/media/app-armeabi-v7a-release.apk',
+      'arm64_size': chosen['arm64_size']?.toString() ?? '',
+      'universal_size': chosen['universal_size']?.toString() ?? '',
+      'release_notes': chosen['release_notes']?.toString() ?? '',
+    };
   }
 }

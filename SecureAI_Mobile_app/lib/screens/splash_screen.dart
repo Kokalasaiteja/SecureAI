@@ -39,19 +39,24 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
   Future<void> _initAndNavigate() async {
     await ApiService.initSession();
 
+    final delayFuture = Future.delayed(const Duration(milliseconds: 2600));
+    final bool validSession = ApiService.isLoggedIn
+        ? await ApiService.validateOrRefreshSession()
+        : false;
+
     final prefs = await SharedPreferences.getInstance();
     final resumeRoute = prefs.getString('resume_route');
     if (resumeRoute != null && resumeRoute.isNotEmpty) {
       await prefs.remove('resume_route');
-      if (mounted && ApiService.isLoggedIn) {
+      if (mounted && validSession && ApiService.isLoggedIn) {
         Navigator.pushReplacementNamed(context, resumeRoute);
         return;
       }
     }
 
-    await Future.delayed(const Duration(milliseconds: 2600));
+    await delayFuture;
     if (mounted) {
-      if (ApiService.isLoggedIn) {
+      if (validSession && ApiService.isLoggedIn) {
         Navigator.pushReplacementNamed(context, '/home');
       } else {
         Navigator.pushReplacementNamed(context, '/public_home');

@@ -5,6 +5,7 @@ import '../widgets/constellation_background.dart';
 import '../widgets/app_drawer.dart';
 import '../services/api_service.dart';
 import '../widgets/secure_ai_app_bar.dart';
+import '../main.dart';
 
 class TrainModelScreen extends StatefulWidget {
   const TrainModelScreen({super.key});
@@ -32,6 +33,10 @@ class _TrainModelScreenState extends State<TrainModelScreen> {
     final res = await ApiService.trainModels();
 
     if (!mounted) return;
+    if (res['sessionExpired'] == true || res['statusCode'] == 401) {
+      redirectToExpiredLogin(context);
+      return;
+    }
     setState(() {
       _isLoading = false;
       if (res['success'] == true && res['models'] != null) {
@@ -48,6 +53,10 @@ class _TrainModelScreenState extends State<TrainModelScreen> {
     final res = await ApiService.trainModels();
 
     if (!mounted) return;
+    if (res['sessionExpired'] == true || res['statusCode'] == 401) {
+      redirectToExpiredLogin(context);
+      return;
+    }
     setState(() {
       _isRetraining = false;
       if (res['success'] == true && res['models'] != null) {

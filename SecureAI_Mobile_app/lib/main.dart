@@ -21,8 +21,36 @@ import 'screens/info_screens.dart';
 import 'services/api_service.dart';
 import 'widgets/server_wake_overlay.dart';
 
+final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
+bool _redirectingExpiredSession = false;
+
+void redirectToExpiredLogin([BuildContext? context, String? message]) {
+  if (_redirectingExpiredSession) return;
+  _redirectingExpiredSession = true;
+  final nav = rootNavigatorKey.currentState;
+  final ctx = context ?? rootNavigatorKey.currentContext;
+  if (ctx != null && ctx.mounted) {
+    ScaffoldMessenger.of(ctx).showSnackBar(
+      SnackBar(
+        content: Text(message ?? 'Session expired. Please log in again.'),
+        backgroundColor: const Color(0xFFEF4444),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+  if (nav != null) {
+    nav.pushNamedAndRemoveUntil('/user_login', (route) => false);
+  } else if (ctx != null && ctx.mounted) {
+    Navigator.pushNamedAndRemoveUntil(ctx, '/user_login', (route) => false);
+  }
+  Future.delayed(const Duration(seconds: 2), () {
+    _redirectingExpiredSession = false;
+  });
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  ApiService.onForceLogout = (msg) => redirectToExpiredLogin(null, msg);
   await ApiService.initSession();
   runApp(const SecureAIMobileApp());
 }
@@ -33,6 +61,7 @@ class SecureAIMobileApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: rootNavigatorKey,
       title: 'SecureAI',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.darkTheme,

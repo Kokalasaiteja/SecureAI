@@ -2,6 +2,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 import '../config/app_version.dart';
+import '../main.dart';
 import '../services/api_service.dart';
 import 'app_update_dialog.dart';
 
@@ -267,8 +268,9 @@ class AppDrawer extends StatelessWidget {
             children: [
               TextButton.icon(
                 onPressed: () {
+                  final navContext = rootNavigatorKey.currentContext ?? context;
                   Navigator.pop(context);
-                  AppUpdateChecker.checkAndPrompt(context, manual: true);
+                  AppUpdateChecker.checkAndPrompt(navContext, manual: true);
                 },
                 icon: const Icon(Icons.system_update_rounded, color: AppTheme.accentTeal, size: 16),
                 label: const Text(
@@ -405,8 +407,9 @@ class AppDrawer extends StatelessWidget {
                     style: const TextStyle(fontSize: 11, color: Colors.white54),
                   ),
                   onTap: () {
+                    final navContext = rootNavigatorKey.currentContext ?? context;
                     Navigator.pop(context);
-                    AppUpdateChecker.checkAndPrompt(context, manual: true);
+                    AppUpdateChecker.checkAndPrompt(navContext, manual: true);
                   },
                 ),
               ),

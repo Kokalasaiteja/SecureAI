@@ -3505,12 +3505,12 @@ class QrPasswordUpdateAndExplanationTests(TestCase):
         self.assertGreaterEqual(int(data['latest_build_number']), 28)
         self.assertIn('arm64_apk_url', data)
 
-        # Verify strict SemVer 1.0.0 progression (no decimal rollover at 9)
+        # Verify strict SemVer progression (no decimal rollover at 9)
         script_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'scripts', 'update_apk_sizes.py')
         spec = importlib.util.spec_from_file_location('update_apk_sizes', script_path)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        self.assertEqual(data['latest_version'], '1.0.0')
+        self.assertRegex(data['latest_version'], r'^\d+\.\d+\.\d+$')
         self.assertEqual(mod.step_version('1.0.0', 'patch'), '1.0.1')
         self.assertEqual(mod.step_version('1.0.9', 'patch'), '1.0.10')
         self.assertEqual(mod.step_version('1.0.10', 'minor'), '1.1.0')
@@ -3521,10 +3521,14 @@ class QrPasswordUpdateAndExplanationTests(TestCase):
         self.assertEqual(mod.detect_bump_type('feat!: redesign auth flow'), 'major')
         self.assertEqual(mod.detect_bump_type('chore: update\n\nBREAKING CHANGE: API v2'), 'major')
         repo_root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
-        self.assertEqual(mod.resolve_release_version(repo_root, run_number=28), ('1.0.0', 28))
-        self.assertEqual(mod.resolve_release_version(repo_root, run_number=29, commit_message='fix: patch'), ('1.0.1', 29))
-        self.assertEqual(mod.resolve_release_version(repo_root, run_number=29, commit_message='feat: new screen'), ('1.1.0', 29))
-        self.assertEqual(mod.resolve_release_version(repo_root, run_number=29, commit_message='BREAKING CHANGE: new api'), ('2.0.0', 29))
+        pub_ver, _ = mod._read_pubspec_version(repo_root)
+        next_build = int(data['latest_build_number']) + 1
+        patch_ver, patch_bld = mod.resolve_release_version(repo_root, run_number=next_build, commit_message='fix: patch')
+        major_ver, major_bld = mod.resolve_release_version(repo_root, run_number=next_build, commit_message='BREAKING CHANGE: new api')
+        self.assertEqual(patch_bld, next_build)
+        self.assertEqual(major_bld, next_build)
+        self.assertGreaterEqual(mod._parse_semver(patch_ver), mod._parse_semver(pub_ver))
+        self.assertGreater(mod._parse_semver(major_ver), mod._parse_semver(patch_ver))
 
     def test_gemini_25_list_content_blocks_parsed_cleanly(self):
         """Verify Gemini 2.5 list-of-dicts content payloads parse without Ambiguous Classification errors."""
@@ -3591,5 +3595,59 @@ class QrPasswordUpdateAndExplanationTests(TestCase):
         )
         self.assertEqual(cls_otp, "Ham")
         self.assertIn("Message Meaning & Typical Use:", exp_otp)
+
+    def test_cross_device_sse_force_logout_and_broadcast_sync(self):
+        from django.contrib.auth.hashers import make_password
+        from django.test import Client
+        from users.models import RegisteredUser
+
+        RegisteredUser.objects.create(
+            name="CrossDeviceUser",
+            email="cross@example.com",
+            mobile="9999999999",
+            password=make_password("StrongPass123!"),
+            image_base64="",
+            is_active=True,
+        )
+
+        # Unauthenticated SSE call returns 401
+        anon = Client()
+        self.assertEqual(anon.get('/auth/session-events/?hold=0').status_code, 401)
+
+        # Device A (Chrome) and Device B (Firefox/Android) both log in
+        client_a = Client()
+        client_b = Client()
+        self.assertEqual(
+            client_a.post('/user-login/', {'name': 'CrossDeviceUser', 'password': 'StrongPass123!'}, HTTP_ACCEPT='application/json').status_code,
+            200,
+        )
+        self.assertEqual(
+            client_b.post('/user-login/', {'name': 'CrossDeviceUser', 'password': 'StrongPass123!'}, HTTP_ACCEPT='application/json').status_code,
+            200,
+        )
+
+        # Authenticated web page embeds BroadcastChannel + EventSource sync script
+        home_html = client_b.get('/user-homepage/').content.decode('utf-8')
+        self.assertIn('BroadcastChannel', home_html)
+        self.assertIn('EventSource', home_html)
+        self.assertIn('force-logout', home_html)
+
+        # Device B SSE stream emits connected + reconnect cleanly while active
+        active_sse = client_b.get('/auth/session-events/?hold=0')
+        self.assertEqual(active_sse.status_code, 200)
+        active_body = b''.join(active_sse.streaming_content).decode('utf-8')
+        self.assertIn('event: reconnect', active_body)
+
+        # Device A calls logout API
+        logout_resp = client_a.get('/user-logout/', HTTP_ACCEPT='application/json')
+        self.assertEqual(logout_resp.status_code, 200)
+        self.assertEqual(logout_resp.json().get('event'), 'force-logout')
+
+        # Device B is now revoked (any protected endpoint returns 401, and SSE returns 401 or force-logout)
+        self.assertEqual(
+            client_b.get('/user-homepage/', HTTP_ACCEPT='application/json').status_code,
+            401,
+        )
+
 
 

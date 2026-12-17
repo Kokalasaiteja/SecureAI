@@ -349,6 +349,16 @@
           const json = await resp.json();
           sessionStorage.removeItem('secureai_pending_' + featureKey);
 
+          if (resp.status === 401) {
+            sessionStorage.removeItem('secureai_task_' + featureKey);
+            sessionStorage.removeItem('secureai_active_task');
+            if (window.SecureAIAuthSync) {
+              window.SecureAIAuthSync.triggerLogout('/user-logout/', 'auto_401');
+            } else {
+              window.location.href = '/user-login/';
+            }
+            return;
+          }
           if (resp.ok && json.success !== false) {
             sessionStorage.setItem('secureai_' + featureKey + '_status', 'done');
             sessionStorage.setItem('secureai_' + featureKey + '_result_json', JSON.stringify(json));
@@ -400,6 +410,7 @@
       window.SecureAIBgRunner.resumePendingTasks();
     });
   </script>
+{% include 'includes/session_sync_script.html' %}
 {% include 'apk_download_modal.html' %}
 </body>
 </html>

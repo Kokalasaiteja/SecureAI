@@ -9,6 +9,7 @@ import '../widgets/constellation_background.dart';
 import '../widgets/app_drawer.dart';
 import '../widgets/secure_ai_app_bar.dart';
 import '../services/session_cache.dart';
+import '../main.dart';
 
 class QrScannerScreen extends StatefulWidget {
   const QrScannerScreen({super.key});
@@ -48,6 +49,10 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
     if (SessionCache.qrFuture != null && (_scanResult == null || SessionCache.qrLoading)) {
       SessionCache.qrFuture!.then((res) {
         if (mounted) {
+          if (res['sessionExpired'] == true || res['statusCode'] == 401) {
+            redirectToExpiredLogin(context);
+            return;
+          }
           setState(() {
             _isScanning = false;
             if (res['success'] == true) {
@@ -152,6 +157,10 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
     try {
       final res = await future;
       if (!mounted) return;
+      if (res['sessionExpired'] == true || res['statusCode'] == 401) {
+        redirectToExpiredLogin(context);
+        return;
+      }
       setState(() {
         _isScanning = false;
         if (res['success'] == true) {

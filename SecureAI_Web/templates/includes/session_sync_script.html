@@ -1,0 +1,114 @@
+<script>
+(function() {
+  var loginUrl = "{% if 'admin' in request.path %}{% url 'admin_login' %}{% else %}{% url 'user_login' %}{% endif %}";
+  var logoutUrl = "{% url 'user_logout' %}";
+  var sseUrl = "{% url 'session_events' %}";
+  var verifyUrl = "{% if 'admin' in request.path %}{% url 'admin_dashboard' %}{% else %}{% url 'user_homepage' %}{% endif %}";
+  var channelName = "secureai_auth_sync";
+  var bc = (typeof BroadcastChannel !== "undefined") ? new BroadcastChannel(channelName) : null;
+  var es = null;
+  var loggingOut = false;
+
+  function cleanupAndRedirect() {
+    if (loggingOut) return;
+    loggingOut = true;
+    try { sessionStorage.clear(); } catch (_) {}
+    if (es) { try { es.close(); } catch (_) {} es = null; }
+    window.location.replace(loginUrl);
+  }
+
+  function broadcastLogout(reason) {
+    var payload = { type: "logout", reason: reason || "logout", ts: Date.now() };
+    if (bc) {
+      try { bc.postMessage(payload); } catch (_) {}
+    }
+    try { localStorage.setItem("secureai_force_logout_ts", String(payload.ts)); } catch (_) {}
+  }
+
+  if (bc) {
+    bc.onmessage = function(ev) {
+      if (ev && ev.data && ev.data.type === "logout") {
+        cleanupAndRedirect();
+      }
+    };
+  }
+
+  window.addEventListener("storage", function(ev) {
+    if (ev && ev.key === "secureai_force_logout_ts" && ev.newValue) {
+      cleanupAndRedirect();
+    }
+  });
+
+  window.SecureAIAuthSync = {
+    triggerLogout: function(targetLogoutUrl, reason) {
+      if (loggingOut) return;
+      loggingOut = true;
+      broadcastLogout(reason || "manual_logout");
+      try { sessionStorage.clear(); } catch (_) {}
+      if (es) { try { es.close(); } catch (_) {} es = null; }
+      fetch(targetLogoutUrl || logoutUrl, {
+        method: "GET",
+        credentials: "same-origin",
+        headers: {
+          "Accept": "application/json",
+          "X-Requested-With": "XMLHttpRequest"
+        }
+      }).catch(function() {}).finally(function() {
+        window.location.replace(loginUrl);
+      });
+    }
+  };
+
+  document.addEventListener("click", function(e) {
+    var anchor = e.target && e.target.closest ? e.target.closest('a[href*="/user-logout"]') : null;
+    if (anchor) {
+      e.preventDefault();
+      window.SecureAIAuthSync.triggerLogout(anchor.getAttribute("href"), "user_clicked_logout");
+    }
+  }, true);
+
+  function verifySessionStillActive() {
+    if (loggingOut) return;
+    fetch(verifyUrl, {
+      method: "GET",
+      credentials: "same-origin",
+      headers: {
+        "Accept": "application/json",
+        "X-Requested-With": "XMLHttpRequest"
+      }
+    }).then(function(r) {
+      if (r.status === 401 || r.status === 403 || (r.redirected && r.url && r.url.indexOf("login") !== -1)) {
+        broadcastLogout("session_invalid");
+        cleanupAndRedirect();
+      }
+    }).catch(function() {});
+  }
+
+  function connectSSE() {
+    if (loggingOut || typeof EventSource === "undefined") return;
+    try {
+      es = new EventSource(sseUrl);
+      es.addEventListener("force-logout", function() {
+        broadcastLogout("sse_force_logout");
+        cleanupAndRedirect();
+      });
+      es.addEventListener("reconnect", function() {
+        if (es) { try { es.close(); } catch (_) {} es = null; }
+        if (!loggingOut) setTimeout(connectSSE, 150);
+      });
+      es.onerror = function() {
+        if (loggingOut) return;
+        verifySessionStillActive();
+      };
+    } catch (_) {}
+  }
+
+  connectSSE();
+
+  window.addEventListener("pageshow", function(ev) {
+    if (ev && ev.persisted) {
+      verifySessionStillActive();
+    }
+  });
+})();
+</script>

@@ -6,6 +6,7 @@ import '../widgets/constellation_background.dart';
 import '../widgets/app_drawer.dart';
 import '../services/session_cache.dart';
 import '../widgets/secure_ai_app_bar.dart';
+import '../main.dart';
 
 class EmailPhishingScreen extends StatefulWidget {
   const EmailPhishingScreen({super.key});
@@ -41,6 +42,10 @@ class _EmailPhishingScreenState extends State<EmailPhishingScreen> {
     if (SessionCache.emailFuture != null && (_result == null || SessionCache.emailLoading)) {
       SessionCache.emailFuture!.then((res) {
         if (mounted) {
+          if (res['sessionExpired'] == true || res['statusCode'] == 401) {
+            redirectToExpiredLogin(context);
+            return;
+          }
           setState(() {
             _isLoading = false;
             if (res['success'] == true) {
@@ -99,6 +104,10 @@ class _EmailPhishingScreenState extends State<EmailPhishingScreen> {
     try {
       final res = await future;
       if (!mounted) return;
+      if (res['sessionExpired'] == true || res['statusCode'] == 401) {
+        redirectToExpiredLogin(context);
+        return;
+      }
       setState(() {
         _isLoading = false;
         if (res['success'] == true) {

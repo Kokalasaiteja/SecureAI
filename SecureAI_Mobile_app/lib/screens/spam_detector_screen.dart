@@ -7,6 +7,7 @@ import '../widgets/app_drawer.dart';
 import '../services/api_service.dart';
 import '../services/session_cache.dart';
 import '../widgets/secure_ai_app_bar.dart';
+import '../main.dart';
 
 class SpamDetectorScreen extends StatefulWidget {
   const SpamDetectorScreen({super.key});
@@ -33,6 +34,10 @@ class _SpamDetectorScreenState extends State<SpamDetectorScreen> {
     if (SessionCache.smsFuture != null && (_result == null || SessionCache.smsLoading)) {
       SessionCache.smsFuture!.then((res) {
         if (mounted) {
+          if (res['sessionExpired'] == true || res['statusCode'] == 401) {
+            redirectToExpiredLogin(context);
+            return;
+          }
           setState(() {
             _isLoading = false;
             _result = res;
@@ -78,6 +83,10 @@ class _SpamDetectorScreenState extends State<SpamDetectorScreen> {
     try {
       final res = await future;
       if (!mounted) return;
+      if (res['sessionExpired'] == true || res['statusCode'] == 401) {
+        redirectToExpiredLogin(context);
+        return;
+      }
       setState(() {
         _isLoading = false;
         _result = res;

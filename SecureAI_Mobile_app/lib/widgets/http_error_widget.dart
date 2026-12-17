@@ -73,10 +73,11 @@ class HttpErrorWidget extends StatelessWidget {
         title = "Access Denied (403)";
         defaultMsg = "You do not have permission to access this resource, or your account is awaiting administrator activation.";
         break;
+      case 401:
       case 302:
         icon = Icons.lock_clock_rounded;
         accentColor = const Color(0xFF818CF8); // Indigo
-        title = "Session Expired (302)";
+        title = "Session Expired ($statusCode)";
         defaultMsg = "Your security session has expired due to inactivity. Please log in again to continue.";
         break;
       case 404:

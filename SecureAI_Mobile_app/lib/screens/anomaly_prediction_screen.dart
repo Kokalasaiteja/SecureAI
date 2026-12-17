@@ -5,6 +5,7 @@ import '../widgets/constellation_background.dart';
 import '../widgets/app_drawer.dart';
 import '../services/session_cache.dart';
 import '../widgets/secure_ai_app_bar.dart';
+import '../main.dart';
 
 class AnomalyPredictionScreen extends StatefulWidget {
   const AnomalyPredictionScreen({super.key});
@@ -32,6 +33,10 @@ class _AnomalyPredictionScreenState extends State<AnomalyPredictionScreen> {
     if (SessionCache.anomalyFuture != null && (_predictionResult == null || SessionCache.anomalyLoading)) {
       SessionCache.anomalyFuture!.then((res) {
         if (mounted) {
+          if (res['sessionExpired'] == true || res['statusCode'] == 401) {
+            redirectToExpiredLogin(context);
+            return;
+          }
           setState(() {
             _isLoading = false;
             if (res['success'] == true) {
@@ -102,6 +107,10 @@ class _AnomalyPredictionScreenState extends State<AnomalyPredictionScreen> {
     try {
       final res = await future;
       if (!mounted) return;
+      if (res['sessionExpired'] == true || res['statusCode'] == 401) {
+        redirectToExpiredLogin(context);
+        return;
+      }
       setState(() {
         _isLoading = false;
         if (res['success'] == true) {

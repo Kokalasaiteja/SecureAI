@@ -6,6 +6,7 @@ import '../widgets/app_drawer.dart';
 import '../services/session_cache.dart';
 import '../widgets/secure_ai_app_bar.dart';
 import '../widgets/http_error_widget.dart';
+import '../main.dart';
 
 class PasswordAnalyzerScreen extends StatefulWidget {
   const PasswordAnalyzerScreen({super.key});
@@ -36,6 +37,10 @@ class _PasswordAnalyzerScreenState extends State<PasswordAnalyzerScreen> {
     if (SessionCache.passwordFuture != null && (_result == null || SessionCache.passwordLoading)) {
       SessionCache.passwordFuture!.then((res) {
         if (mounted) {
+          if (res['sessionExpired'] == true || res['statusCode'] == 401) {
+            redirectToExpiredLogin(context);
+            return;
+          }
           setState(() {
             _isLoading = false;
             if (res['success'] == true) {
@@ -100,6 +105,10 @@ class _PasswordAnalyzerScreenState extends State<PasswordAnalyzerScreen> {
     try {
       final res = await future;
       if (!mounted) return;
+      if (res['sessionExpired'] == true || res['statusCode'] == 401) {
+        redirectToExpiredLogin(context);
+        return;
+      }
       setState(() {
         _isLoading = false;
         if (res['success'] == true) {

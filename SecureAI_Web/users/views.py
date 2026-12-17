@@ -1,18 +1,103 @@
 import os
 import time
+import json
 import secrets
 import logging
+import threading
 from functools import wraps
 from django.shortcuts import render, redirect
 from django.contrib import messages
 from django.contrib.auth.hashers import make_password, check_password
 from django.views.decorators.csrf import csrf_exempt
+from django.core.cache import cache
+from django.utils import timezone
 from .models import RegisteredUser
 from django.core.files.storage import FileSystemStorage
 from .url_engine import audit_all_urls
 from .utils import format_url_evidence_for_gemini, serialize_untrusted_input, classify_audit_batch_threat
 
 logger = logging.getLogger(__name__)
+
+# Cross-device / cross-browser real-time force-logout hub (SSE + epoch tracking)
+_SESSION_BUS_LOCK = threading.Lock()
+_SESSION_SUBJECT_CONDITIONS = {}
+_SESSION_SUBJECT_EPOCHS = {}
+
+
+def _get_session_subject(session):
+    if session.get('user_id'):
+        return f"user:{session.get('user_id')}"
+    if session.get('is_admin') and session.get('admin_username'):
+        return "admin"
+    return None
+
+
+def _get_subject_condition(subject_key):
+    with _SESSION_BUS_LOCK:
+        cond = _SESSION_SUBJECT_CONDITIONS.get(subject_key)
+        if cond is None:
+            cond = threading.Condition()
+            _SESSION_SUBJECT_CONDITIONS[subject_key] = cond
+        return cond
+
+
+def _get_subject_epoch(subject_key):
+    if not subject_key:
+        return 0
+    mem_epoch = _SESSION_SUBJECT_EPOCHS.get(subject_key, 0)
+    try:
+        cached = cache.get(f"secureai_auth_epoch:{subject_key}")
+        if cached is not None:
+            return max(mem_epoch, int(cached))
+    except Exception:
+        pass
+    return mem_epoch
+
+
+def _is_session_revoked(request, subject_key):
+    session_epoch = request.session.get('auth_epoch')
+    if session_epoch is None:
+        return False
+    return int(session_epoch) < _get_subject_epoch(subject_key)
+
+
+def _revoke_subject_sessions(subject_key):
+    """Increments the auth epoch, purges all active DB sessions for that subject, and wakes SSE listeners."""
+    if not subject_key:
+        return 0
+    with _SESSION_BUS_LOCK:
+        next_epoch = _get_subject_epoch(subject_key) + 1
+        _SESSION_SUBJECT_EPOCHS[subject_key] = next_epoch
+        cond = _SESSION_SUBJECT_CONDITIONS.get(subject_key)
+        if cond is None:
+            cond = threading.Condition()
+            _SESSION_SUBJECT_CONDITIONS[subject_key] = cond
+
+    try:
+        cache.set(f"secureai_auth_epoch:{subject_key}", next_epoch, timeout=86400)
+    except Exception:
+        pass
+
+    # Invalidate every active server session for the same user/admin across Chrome, Firefox, and Android
+    try:
+        from django.contrib.sessions.models import Session
+        is_admin_subject = (subject_key == "admin")
+        target_uid = None if is_admin_subject else int(subject_key.split(":", 1)[1])
+        for sess in Session.objects.filter(expire_date__gte=timezone.now()).iterator():
+            try:
+                data = sess.get_decoded()
+                if is_admin_subject and data.get('is_admin'):
+                    sess.delete()
+                elif target_uid is not None and data.get('user_id') == target_uid:
+                    sess.delete()
+            except Exception:
+                continue
+    except Exception as exc:
+        logger.debug("Session sweep note: %s", exc)
+
+    with cond:
+        cond.notify_all()
+    return next_epoch
 
 def get_admin_credentials():
     """Safely retrieves admin credentials from environment variables.
@@ -29,7 +114,9 @@ def user_required(view_func):
     def _wrapped_view(request, *args, **kwargs):
         is_json = 'application/json' in request.headers.get('Accept', '') or request.content_type == 'application/json' or request.headers.get('X-Requested-With') == 'XMLHttpRequest'
         user_id = request.session.get('user_id')
-        if not user_id:
+        if not user_id or _is_session_revoked(request, f"user:{user_id}"):
+            if user_id:
+                request.session.flush()
             if is_json:
                 from django.http import JsonResponse
                 return JsonResponse({'success': False, 'message': 'Authentication required.'}, status=401)
@@ -57,7 +144,9 @@ def admin_required(view_func):
     @wraps(view_func)
     def _wrapped_view(request, *args, **kwargs):
         # Strict server-side verification: must have is_admin True and valid admin session
-        if not request.session.get('is_admin') or not request.session.get('admin_username'):
+        if not request.session.get('is_admin') or not request.session.get('admin_username') or _is_session_revoked(request, "admin"):
+            if request.session.get('is_admin'):
+                request.session.flush()
             is_json = 'application/json' in request.headers.get('Accept', '') or request.content_type == 'application/json' or request.headers.get('X-Requested-With') == 'XMLHttpRequest'
             if is_json:
                 from django.http import JsonResponse
@@ -221,6 +310,7 @@ def user_login(request):
         request.session['user_image'] = img_url
         request.session['user_image_base64'] = user.image_base64
         request.session['login_time'] = local_time.strftime('%I:%M:%S %p')
+        request.session['auth_epoch'] = _get_subject_epoch(f"user:{user.id}")
         request.session.modified = True
 
         if is_json:
@@ -263,6 +353,7 @@ def admin_login(request):
             request.session.cycle_key()
             request.session['is_admin'] = True
             request.session['admin_username'] = admin_user
+            request.session['auth_epoch'] = _get_subject_epoch("admin")
             request.session.modified = True
 
             if is_json:
@@ -523,8 +614,74 @@ def user_homepage(request):
     return render(request, 'users/user_homepage.html', context)
 
 def user_logout(request):
-    request.session.flush()  # Clears all session data
-    return redirect('user_login')
+    subject = _get_session_subject(request.session)
+    is_admin_logout = bool(request.session.get('is_admin') and not request.session.get('user_id'))
+    request.session.flush()  # Clears current session data
+    if subject:
+        _revoke_subject_sessions(subject)
+
+    target_login = 'admin_login' if is_admin_logout else 'user_login'
+    is_json = 'application/json' in request.headers.get('Accept', '') or request.content_type == 'application/json' or request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+    if is_json:
+        from django.http import JsonResponse
+        return JsonResponse({
+            'success': True,
+            'event': 'force-logout',
+            'redirect': '/admin-login/' if is_admin_logout else '/user-login/',
+        })
+    return redirect(target_login)
+
+
+def session_events_stream(request):
+    """
+    Server-Sent Events (SSE) endpoint pushing real-time 'force-logout' notifications
+    to other browsers (Chrome/Firefox) and Android mobile devices when the user logs out anywhere.
+    """
+    from django.http import JsonResponse, StreamingHttpResponse
+
+    subject = _get_session_subject(request.session)
+    if not subject:
+        return JsonResponse({'success': False, 'message': 'Authentication required.'}, status=401)
+
+    session_epoch = int(request.session.get('auth_epoch') or 0)
+    try:
+        hold_seconds = max(0, min(25, int(request.GET.get('hold', 20))))
+    except (TypeError, ValueError):
+        hold_seconds = 20
+
+    cond = _get_subject_condition(subject)
+
+    def event_stream():
+        if _get_subject_epoch(subject) > session_epoch:
+            payload = json.dumps({'type': 'force-logout', 'reason': 'logged_out'})
+            yield f"event: force-logout\ndata: {payload}\n\n"
+            return
+
+        yield ": connected\n\n"
+        deadline = time.monotonic() + hold_seconds
+        while time.monotonic() < deadline:
+            remaining = deadline - time.monotonic()
+            wait_step = min(4.0, max(0.0, remaining))
+            if wait_step <= 0:
+                break
+            with cond:
+                if _get_subject_epoch(subject) > session_epoch:
+                    payload = json.dumps({'type': 'force-logout', 'reason': 'logged_out'})
+                    yield f"event: force-logout\ndata: {payload}\n\n"
+                    return
+                cond.wait(timeout=wait_step)
+            if _get_subject_epoch(subject) > session_epoch:
+                payload = json.dumps({'type': 'force-logout', 'reason': 'logged_out'})
+                yield f"event: force-logout\ndata: {payload}\n\n"
+                return
+            yield ": ping\n\n"
+
+        yield "event: reconnect\ndata: {\"type\": \"reconnect\"}\n\n"
+
+    response = StreamingHttpResponse(event_stream(), content_type='text/event-stream')
+    response['Cache-Control'] = 'no-cache, no-transform'
+    response['X-Accel-Buffering'] = 'no'
+    return response
 
 
 

@@ -1,5 +1,7 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:secure_ai/config/app_version.dart';
+import 'package:secure_ai/widgets/http_error_widget.dart';
 
 void main() {
   group('AppVersionConfig version comparison tests', () {
@@ -33,21 +35,21 @@ void main() {
     test('Strict SemVer comparison handles patch, multi-digit patch, minor, and major releases', () {
       expect(
         AppVersionConfig.isRemoteNewer(
-          remoteVersion: '1.0.1',
+          remoteVersion: '1.1.2',
           remoteBuildNumber: AppVersionConfig.buildNumber,
         ),
         isTrue,
       );
       expect(
         AppVersionConfig.isRemoteNewer(
-          remoteVersion: '1.0.10',
+          remoteVersion: '1.1.10',
           remoteBuildNumber: AppVersionConfig.buildNumber,
         ),
         isTrue,
       );
       expect(
         AppVersionConfig.isRemoteNewer(
-          remoteVersion: '1.1.0',
+          remoteVersion: '1.2.0',
           remoteBuildNumber: AppVersionConfig.buildNumber,
         ),
         isTrue,
@@ -59,8 +61,30 @@ void main() {
         ),
         isTrue,
       );
-      expect(AppVersionConfig.versionName, '1.0.0');
-      expect(AppVersionConfig.displayVersion, 'v1.0.0');
+      expect(
+        AppVersionConfig.isRemoteNewer(
+          remoteVersion: '1.1.0',
+          remoteBuildNumber: 27,
+        ),
+        isFalse,
+      );
+      expect(AppVersionConfig.versionName, '1.1.1');
+      expect(AppVersionConfig.buildNumber, 29);
+      expect(AppVersionConfig.displayVersion, 'v1.1.1');
+    });
+  });
+
+  group('Session expiry & 401 handling widget tests', () {
+    testWidgets('HttpErrorWidget renders Session Expired (401) state', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: HttpErrorWidget(statusCode: 401),
+          ),
+        ),
+      );
+      expect(find.text('Session Expired (401)'), findsOneWidget);
+      expect(find.textContaining('Session Expired'), findsOneWidget);
     });
   });
 }
